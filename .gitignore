@@ -1,0 +1,30 @@
+# Gradle & Build
+.gradle/
+build/
+app/build/
+*/build/
+captures/
+*.apk
+*.aab
+*.ap_
+
+# Local configuration & keys
+local.properties
+*.jks
+*.keystore
+keystore.properties
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.navigation/
+.cxx/
+
+# OS & Temp
+.DS_Store
+Thumbs.db
+*.log
+*.swp
+*~
