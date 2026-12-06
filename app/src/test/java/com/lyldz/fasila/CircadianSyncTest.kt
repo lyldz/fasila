@@ -58,6 +58,9 @@ class CircadianSyncTest {
 
     @After
     fun teardown() {
+        runBlocking {
+            store.resetToDefaults(keepOnboarded = false)
+        }
         db.close()
     }
 
