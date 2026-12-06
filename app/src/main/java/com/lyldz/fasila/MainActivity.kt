@@ -35,6 +35,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lyldz.fasila.data.Backup
 import com.lyldz.fasila.data.ThemeMode
+import com.lyldz.fasila.notify.Notifier
 import com.lyldz.fasila.ui.FasilaBottomBar
 import com.lyldz.fasila.ui.FasilaUiEffect
 import com.lyldz.fasila.ui.HistoryScreen
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        viewModel.onSystemSyncRequired = { FasilaApp.syncSystemSurfaces(applicationContext) }
         val appVersion = readAppVersionName()
 
         setContent {
@@ -223,7 +225,14 @@ class MainActivity : ComponentActivity() {
                                     onSelectCity = viewModel::selectCity,
                                     onRequestGpsLocation = requestGpsOrRefresh,
                                     onRequestPostNotifPermission = requestNotifPermission,
-                                    onSendTestFullScreenAlert = { },
+                                    onSendTestFullScreenAlert = {
+                                        Notifier.sendTestFullScreenAlert(context, state.settings)
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.msg_test_alert_sent),
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
                                     onExportJson = viewModel::exportBackup,
                                     onImportJson = { importLauncher.launch(arrayOf("application/json", "*/*")) },
                                     onResetDefaults = viewModel::resetSettings,
@@ -236,6 +245,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        FasilaApp.syncSystemSurfaces(applicationContext)
     }
 
     private fun readAppVersionName(): String = runCatching {

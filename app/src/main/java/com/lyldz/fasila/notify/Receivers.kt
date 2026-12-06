@@ -1,0 +1,129 @@
+package com.lyldz.fasila.notify
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import com.lyldz.fasila.FasilaApp
+import com.lyldz.fasila.core.FastingProtocol
+import com.lyldz.fasila.core.MetabolicPhase
+import com.lyldz.fasila.data.FasilaDatabase
+import com.lyldz.fasila.data.FasilaRepository
+import com.lyldz.fasila.data.SessionEntity
+import com.lyldz.fasila.data.SettingsStore
+import kotlinx.coroutines.launch
+
+class AlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        val action = intent.action
+        val kindRaw = intent.getStringExtra(TransitionAlertActivity.EXTRA_KIND)
+        val protoRaw = intent.getStringExtra(TransitionAlertActivity.EXTRA_PROTOCOL)
+        val startMs = intent.getLongExtra(TransitionAlertActivity.EXTRA_START_MS, 0L)
+        val targetMs = intent.getLongExtra(TransitionAlertActivity.EXTRA_TARGET_MS, 0L)
+        val city = intent.getStringExtra(TransitionAlertActivity.EXTRA_CITY)
+        val phaseIndex = intent.getIntExtra(AlertScheduler.EXTRA_PHASE_INDEX, -1)
+
+        FasilaApp.appScope.launch {
+            try {
+                val appCtx = context.applicationContext
+                val settings = SettingsStore(appCtx).current()
+                val active = FasilaDatabase.get(appCtx).dao().getActiveSession()
+
+                when (action) {
+                    AlertScheduler.ACTION_TRANSITION_ALARM -> {
+                        val kind = TransitionKind.fromName(kindRaw)
+                        Notifier.showTransitionAlert(
+                            context = appCtx,
+                            settings = settings,
+                            kind = kind,
+                            protocolId = FastingProtocol.fromId(protoRaw).id,
+                            startMs = startMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                            targetMs = targetMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                            cityName = city ?: settings.cityName
+                        )
+                        Notifier.updateOngoingNotification(appCtx, settings, active)
+                    }
+                    AlertScheduler.ACTION_PHASE_ALARM -> {
+                        if (settings.phaseNotificationsEnabled && active != null) {
+                            val phase = MetabolicPhase.entries.firstOrNull { it.index == phaseIndex }
+                            if (phase != null) {
+                                Notifier.showPhaseNotification(appCtx, phase)
+                            }
+                            AlertScheduler.rescheduleAll(appCtx, settings, active)
+                        }
+                    }
+                }
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
+class NotificationActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        if (action !in ALLOWED_ACTIONS) return
+        val pending = goAsync()
+
+        FasilaApp.appScope.launch {
+            try {
+                val appCtx = context.applicationContext
+                val settingsStore = SettingsStore(appCtx)
+                val settings = settingsStore.current()
+                val repo = FasilaRepository(FasilaDatabase.get(appCtx).dao(), settingsStore)
+                when (action) {
+                    ACTION_END_FAST -> {
+                        repo.endActiveFast(System.currentTimeMillis(), null, null, SessionEntity.SOURCE_NOTIFICATION)
+                        Notifier.cancelTransitionAlert(appCtx)
+                    }
+                    ACTION_START_FAST -> {
+                        repo.startFast(System.currentTimeMillis(), SessionEntity.SOURCE_NOTIFICATION)
+                        Notifier.cancelTransitionAlert(appCtx)
+                    }
+                    ACTION_EXTEND_30M -> {
+                        repo.extendActiveTarget(settings.snoozeMinutes)
+                        Notifier.cancelTransitionAlert(appCtx)
+                    }
+                }
+                FasilaApp.syncSystemSurfaces(appCtx)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_END_FAST = "com.lyldz.fasila.ACTION_END_FAST"
+        const val ACTION_START_FAST = "com.lyldz.fasila.ACTION_START_FAST"
+        const val ACTION_EXTEND_30M = "com.lyldz.fasila.ACTION_EXTEND_30M"
+
+        private val ALLOWED_ACTIONS = setOf(ACTION_END_FAST, ACTION_START_FAST, ACTION_EXTEND_30M)
+    }
+}
+
+class SystemEventsReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        if (action !in ALLOWED_SYSTEM_ACTIONS) return
+        val pending = goAsync()
+
+        FasilaApp.appScope.launch {
+            try {
+                FasilaApp.syncSystemSurfaces(context.applicationContext)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    companion object {
+        private val ALLOWED_SYSTEM_ACTIONS = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_DATE_CHANGED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_MY_PACKAGE_REPLACED
+        )
+    }
+}

@@ -68,6 +68,7 @@ android {
 }
 
 tasks.withType<Test>().configureEach {
+    maxHeapSize = "2g"
     testLogging {
         events("passed", "failed", "skipped")
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
