@@ -1,0 +1,218 @@
+package com.lyldz.fasila.data
+
+import android.content.Context
+import android.net.Uri
+import com.lyldz.fasila.core.FastingMood
+import com.lyldz.fasila.core.FastingProtocol
+import com.lyldz.fasila.core.SessionKind
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+
+data class BackupPayload(
+    val schemaVersion: Int,
+    val exportedAtMs: Long,
+    val settings: FasilaSettings,
+    val sessions: List<SessionEntity>,
+    val restDays: List<RestDayEntity>
+)
+
+object Backup {
+
+    const val SCHEMA_VERSION = 1
+    const val MAX_BACKUP_BYTES = 20 * 1024 * 1024 // 20 MB OOM koruması
+
+    fun exportJson(
+        settings: FasilaSettings,
+        sessions: List<SessionEntity>,
+        restDays: List<RestDayEntity>,
+        exportedAtMs: Long = System.currentTimeMillis()
+    ): String {
+        val clean = settings.sanitized()
+        val root = JSONObject().apply {
+            put("app", "fasila")
+            put("schemaVersion", SCHEMA_VERSION)
+            put("exportedAtMs", exportedAtMs)
+            put("settings", settingsToJson(clean))
+            put("sessions", JSONArray().apply {
+                for (s in sessions) {
+                    put(JSONObject().apply {
+                        put("startEpochMs", s.startEpochMs)
+                        if (s.endEpochMs != null) put("endEpochMs", s.endEpochMs) else put("endEpochMs", JSONObject.NULL)
+                        put("targetMinutes", s.targetMinutes)
+                        put("protocolId", s.protocolId)
+                        put("phaseType", s.phaseType)
+                        if (s.mood != null) put("mood", s.mood)
+                        if (s.note != null) put("note", s.note)
+                        put("completedTarget", s.completedTarget)
+                        put("source", s.source)
+                    })
+                }
+            })
+            put("restDays", JSONArray().apply {
+                for (r in restDays) {
+                    put(JSONObject().apply {
+                        put("epochDay", r.epochDay)
+                        if (r.note != null) put("note", r.note)
+                        put("createdAtMs", r.createdAtMs)
+                    })
+                }
+            })
+        }
+        return root.toString(2)
+    }
+
+    fun importJson(raw: String): BackupPayload? {
+        if (raw.isBlank() || raw.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
+            return null
+        }
+        return runCatching {
+            val root = JSONObject(raw)
+            val app = root.optString("app", "")
+            if (app.isNotBlank() && app != "fasila") return null
+            val schema = root.optInt("schemaVersion", SCHEMA_VERSION)
+            if (schema <= 0 || schema > SCHEMA_VERSION + 2) return null
+
+            val settingsObj = root.optJSONObject("settings") ?: JSONObject()
+            val settings = settingsFromJson(settingsObj).sanitized()
+
+            val sessionsArr = root.optJSONArray("sessions") ?: JSONArray()
+            val sessions = mutableListOf<SessionEntity>()
+            var activeSeen = false
+            for (i in 0 until sessionsArr.length()) {
+                val obj = sessionsArr.optJSONObject(i) ?: continue
+                val start = obj.optLong("startEpochMs", -1L)
+                if (start <= 0L) continue
+                val end: Long? = if (obj.isNull("endEpochMs")) null else obj.optLong("endEpochMs", -1L).takeIf { it > start }
+                if (end == null) {
+                    if (activeSeen) continue
+                    activeSeen = true
+                }
+                val targetMin = obj.optInt("targetMinutes", 16 * 60).coerceIn(60, 168 * 60)
+                val proto = FastingProtocol.fromId(obj.optString("protocolId")).id
+                val phaseType = if (obj.optString("phaseType") == SessionKind.EATING.name) {
+                    SessionKind.EATING.name
+                } else {
+                    SessionKind.FASTING.name
+                }
+                val mood = FastingMood.fromId(obj.optString("mood"))?.id
+                val note = obj.optString("note", "").trim().take(300).ifEmpty { null }
+                val completedTarget = if (end != null) {
+                    obj.optBoolean("completedTarget", (end - start) >= targetMin * 60_000L)
+                } else false
+                val source = obj.optInt("source", SessionEntity.SOURCE_BACKUP)
+                sessions.add(
+                    SessionEntity(
+                        id = 0L,
+                        startEpochMs = start,
+                        endEpochMs = end,
+                        targetMinutes = targetMin,
+                        protocolId = proto,
+                        phaseType = phaseType,
+                        mood = mood,
+                        note = note,
+                        completedTarget = completedTarget,
+                        source = source
+                    )
+                )
+            }
+
+            val restArr = root.optJSONArray("restDays") ?: JSONArray()
+            val restDays = mutableListOf<RestDayEntity>()
+            val seenDays = mutableSetOf<Long>()
+            for (i in 0 until restArr.length()) {
+                val obj = restArr.optJSONObject(i) ?: continue
+                val epochDay = obj.optLong("epochDay", Long.MIN_VALUE)
+                if (epochDay <= 0L || !seenDays.add(epochDay)) continue
+                val note = obj.optString("note", "").trim().take(200).ifEmpty { null }
+                val createdAt = obj.optLong("createdAtMs", System.currentTimeMillis()).coerceAtLeast(1L)
+                restDays.add(RestDayEntity(epochDay = epochDay, note = note, createdAtMs = createdAt))
+            }
+
+            BackupPayload(
+                schemaVersion = schema,
+                exportedAtMs = root.optLong("exportedAtMs", System.currentTimeMillis()),
+                settings = settings,
+                sessions = sessions,
+                restDays = restDays
+            )
+        }.getOrNull()
+    }
+
+    fun writeToUri(context: Context, uri: Uri, content: String): Boolean = runCatching {
+        context.contentResolver.openOutputStream(uri)?.use { out ->
+            out.write(content.toByteArray(Charsets.UTF_8))
+            out.flush()
+            true
+        } ?: false
+    }.getOrDefault(false)
+
+    fun readFromUri(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val baos = ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > MAX_BACKUP_BYTES) return null
+                baos.write(buf, 0, read)
+            }
+            baos.toString(Charsets.UTF_8.name())
+        }
+    }.getOrNull()
+
+    private fun settingsToJson(s: FasilaSettings): JSONObject = JSONObject().apply {
+        put("protocolId", s.protocolId)
+        put("customFastHours", s.customFastHours)
+        put("customEatHours", s.customEatHours)
+        put("autoEatingWindow", s.autoEatingWindow)
+        put("streakRuleId", s.streakRuleId)
+        put("weeklyRestLimit", s.weeklyRestLimit)
+        put("useGpsLocation", s.useGpsLocation)
+        put("cityName", s.cityName)
+        put("latitude", s.latitude)
+        put("longitude", s.longitude)
+        put("sunsetOffsetMin", s.sunsetOffsetMin)
+        put("sunriseOffsetMin", s.sunriseOffsetMin)
+        put("fullScreenOnFastEnd", s.fullScreenOnFastEnd)
+        put("fullScreenOnEatEnd", s.fullScreenOnEatEnd)
+        put("allowSoundInDnd", s.allowSoundInDnd)
+        put("ongoingNotificationEnabled", s.ongoingNotificationEnabled)
+        put("phaseNotificationsEnabled", s.phaseNotificationsEnabled)
+        put("preferExactAlarm", s.preferExactAlarm)
+        put("snoozeMinutes", s.snoozeMinutes)
+        put("themeModeId", s.themeModeId)
+        put("showMoodAndNote", s.showMoodAndNote)
+        put("onboarded", s.onboarded)
+    }
+
+    private fun settingsFromJson(obj: JSONObject): FasilaSettings {
+        val d = FasilaSettings()
+        return FasilaSettings(
+            protocolId = obj.optString("protocolId", d.protocolId),
+            customFastHours = obj.optInt("customFastHours", d.customFastHours),
+            customEatHours = obj.optInt("customEatHours", d.customEatHours),
+            autoEatingWindow = obj.optBoolean("autoEatingWindow", d.autoEatingWindow),
+            streakRuleId = obj.optString("streakRuleId", d.streakRuleId),
+            weeklyRestLimit = obj.optInt("weeklyRestLimit", d.weeklyRestLimit),
+            useGpsLocation = obj.optBoolean("useGpsLocation", d.useGpsLocation),
+            cityName = obj.optString("cityName", d.cityName),
+            latitude = obj.optDouble("latitude", d.latitude),
+            longitude = obj.optDouble("longitude", d.longitude),
+            sunsetOffsetMin = obj.optInt("sunsetOffsetMin", d.sunsetOffsetMin),
+            sunriseOffsetMin = obj.optInt("sunriseOffsetMin", d.sunriseOffsetMin),
+            fullScreenOnFastEnd = obj.optBoolean("fullScreenOnFastEnd", d.fullScreenOnFastEnd),
+            fullScreenOnEatEnd = obj.optBoolean("fullScreenOnEatEnd", d.fullScreenOnEatEnd),
+            allowSoundInDnd = obj.optBoolean("allowSoundInDnd", d.allowSoundInDnd),
+            ongoingNotificationEnabled = obj.optBoolean("ongoingNotificationEnabled", d.ongoingNotificationEnabled),
+            phaseNotificationsEnabled = obj.optBoolean("phaseNotificationsEnabled", d.phaseNotificationsEnabled),
+            preferExactAlarm = obj.optBoolean("preferExactAlarm", d.preferExactAlarm),
+            snoozeMinutes = obj.optInt("snoozeMinutes", d.snoozeMinutes),
+            themeModeId = obj.optString("themeModeId", d.themeModeId),
+            showMoodAndNote = obj.optBoolean("showMoodAndNote", d.showMoodAndNote),
+            onboarded = obj.optBoolean("onboarded", true)
+        )
+    }
+}
