@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Fasila" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/alert_bg</item>
+    </style>
+
+    <style name="Theme.Fasila.Alert" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/alert_bg</item>
+        <item name="android:statusBarColor">@color/alert_bg</item>
+        <item name="android:navigationBarColor">@color/alert_bg</item>
+    </style>
+</resources>
