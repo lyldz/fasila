@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,8 +20,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -34,7 +37,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lyldz.fasila.data.Backup
+import com.lyldz.fasila.data.LocationHelper
+import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.ThemeMode
+import com.lyldz.fasila.data.Updater
 import com.lyldz.fasila.notify.Notifier
 import com.lyldz.fasila.ui.FasilaBottomBar
 import com.lyldz.fasila.ui.FasilaUiEffect
@@ -44,8 +50,12 @@ import com.lyldz.fasila.ui.MainTab
 import com.lyldz.fasila.ui.MainViewModel
 import com.lyldz.fasila.ui.OnboardingScreen
 import com.lyldz.fasila.ui.SettingsScreen
+import com.lyldz.fasila.ui.UpdateUiState
 import com.lyldz.fasila.ui.theme.FasilaTheme
 import com.lyldz.fasila.ui.theme.LocalFasilaColors
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
@@ -80,6 +90,7 @@ class MainActivity : ComponentActivity() {
                 val colors = LocalFasilaColors.current
                 val snackbarHostState = remember { SnackbarHostState() }
                 var pendingExportJson by remember { mutableStateOf<String?>(null) }
+                var pendingLocationCallback by remember { mutableStateOf<((ResolvedLocation) -> Unit)?>(null) }
 
                 val exportLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.CreateDocument("application/json")
@@ -115,14 +126,25 @@ class MainActivity : ComponentActivity() {
                 ) { _ -> }
 
                 val locationPermLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.RequestPermission()
-                ) { granted ->
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) { grants ->
+                    val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                        grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+                    val cb = pendingLocationCallback
+                    pendingLocationCallback = null
                     if (granted) {
-                        viewModel.refreshLocationFromGps()
+                        viewModel.refreshLocationFromGps(cb)
+                    }
+                }
+
+                LaunchedEffect(state.settings.onboarded) {
+                    if (state.settings.onboarded) {
+                        viewModel.maybeAutoCheckUpdates(appVersion)
                     }
                 }
 
                 LaunchedEffect(Unit) {
+                    var activeUndoJob: Job? = null
                     viewModel.effects.collect { effect ->
                         when (effect) {
                             is FasilaUiEffect.ShowMessage -> {
@@ -131,7 +153,9 @@ class MainActivity : ComponentActivity() {
                                 } else {
                                     context.getString(effect.messageRes)
                                 }
-                                snackbarHostState.showSnackbar(text)
+                                activeUndoJob?.cancel()
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                launch { snackbarHostState.showSnackbar(text) }
                             }
                             is FasilaUiEffect.ExportJsonReady -> {
                                 pendingExportJson = effect.json
@@ -139,6 +163,25 @@ class MainActivity : ComponentActivity() {
                             }
                             is FasilaUiEffect.LaunchInstall -> {
                                 runCatching { context.startActivity(effect.intent) }
+                            }
+                            is FasilaUiEffect.RequestInstallPermission -> {
+                                runCatching { context.startActivity(effect.intent) }
+                            }
+                            is FasilaUiEffect.FastEndedUndoable -> {
+                                activeUndoJob?.cancel()
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                activeUndoJob = launch {
+                                    val result = withTimeoutOrNull(3_000L) {
+                                        snackbarHostState.showSnackbar(
+                                            message = context.getString(R.string.msg_fast_saved_undo),
+                                            actionLabel = context.getString(R.string.action_undo),
+                                            duration = SnackbarDuration.Indefinite
+                                        )
+                                    }
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        viewModel.undoLastFastEnd(effect.outcome)
+                                    }
+                                }
                             }
                         }
                     }
@@ -156,16 +199,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val requestGpsOrRefresh: () -> Unit = {
-                    val hasLoc = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasLoc) {
-                        viewModel.refreshLocationFromGps()
+                val requestGpsOrRefresh: ((ResolvedLocation) -> Unit) -> Unit = { onResolved ->
+                    if (LocationHelper.hasLocationPermission(context)) {
+                        viewModel.refreshLocationFromGps(onResolved)
                     } else {
-                        locationPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        pendingLocationCallback = onResolved
+                        locationPermLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
                     }
+                }
+
+                val hasUpdate = state.updateState is UpdateUiState.Available
+
+                BackHandler(enabled = state.settings.onboarded && state.selectedTab != MainTab.TIMER) {
+                    viewModel.selectTab(MainTab.TIMER)
                 }
 
                 Scaffold(
@@ -177,6 +228,7 @@ class MainActivity : ComponentActivity() {
                         if (state.settings.onboarded) {
                             FasilaBottomBar(
                                 selectedTab = state.selectedTab,
+                                showSettingsBadge = hasUpdate,
                                 onSelect = { viewModel.selectTab(it) }
                             )
                         }
@@ -195,14 +247,26 @@ class MainActivity : ComponentActivity() {
                         if (!state.settings.onboarded) {
                             OnboardingScreen(
                                 onRequestPermissions = requestNotifPermission,
-                                onComplete = { proto, city ->
-                                    viewModel.completeOnboarding(proto, city)
+                                onRequestGpsLocation = requestGpsOrRefresh,
+                                onComplete = { proto, cFast, cEat, cityName, lat, lon, useGps ->
+                                    viewModel.completeOnboarding(
+                                        protocol = proto,
+                                        customFastHours = cFast,
+                                        customEatHours = cEat,
+                                        cityName = cityName,
+                                        latitude = lat,
+                                        longitude = lon,
+                                        useGpsLocation = useGps
+                                    )
                                 }
                             )
                         } else {
                             when (state.selectedTab) {
                                 MainTab.TIMER -> HomeScreen(
                                     state = state,
+                                    appVersionName = appVersion,
+                                    hasUpdateAvailable = hasUpdate,
+                                    onOpenSettingsForUpdate = { viewModel.selectTab(MainTab.SETTINGS) },
                                     onStartFast = viewModel::startFast,
                                     onEndFast = viewModel::endFast,
                                     onStopEating = viewModel::stopEatingWindow,
@@ -223,21 +287,26 @@ class MainActivity : ComponentActivity() {
                                     appVersionName = appVersion,
                                     onUpdateSettings = viewModel::updateSettings,
                                     onSelectCity = viewModel::selectCity,
-                                    onRequestGpsLocation = requestGpsOrRefresh,
+                                    onRequestGpsLocation = { requestGpsOrRefresh {} },
                                     onRequestPostNotifPermission = requestNotifPermission,
                                     onSendTestFullScreenAlert = {
                                         Notifier.sendTestFullScreenAlert(context, state.settings)
                                         Toast.makeText(
                                             context,
                                             context.getString(R.string.msg_test_alert_sent),
-                                            android.widget.Toast.LENGTH_SHORT
+                                            Toast.LENGTH_SHORT
                                         ).show()
                                     },
                                     onExportJson = viewModel::exportBackup,
                                     onImportJson = { importLauncher.launch(arrayOf("application/json", "*/*")) },
                                     onResetDefaults = viewModel::resetSettings,
                                     onCheckUpdates = { viewModel.checkForUpdates(appVersion) },
-                                    onDownloadAndInstall = viewModel::downloadAndInstall
+                                    onDownloadAndInstall = viewModel::downloadAndInstall,
+                                    onOpenInstallPermission = {
+                                        runCatching {
+                                            context.startActivity(Updater.buildInstallPermissionIntent(context))
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -259,6 +328,6 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             packageManager.getPackageInfo(packageName, 0)
         }
-        info.versionName ?: "0.1.0"
-    }.getOrDefault("0.1.0")
+        info.versionName ?: "0.3.0"
+    }.getOrDefault("0.3.0")
 }

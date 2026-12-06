@@ -169,7 +169,6 @@ object Backup {
         put("customEatHours", s.customEatHours)
         put("autoEatingWindow", s.autoEatingWindow)
         put("streakRuleId", s.streakRuleId)
-        put("weeklyRestLimit", s.weeklyRestLimit)
         put("useGpsLocation", s.useGpsLocation)
         put("cityName", s.cityName)
         put("latitude", s.latitude)
@@ -178,13 +177,17 @@ object Backup {
         put("sunriseOffsetMin", s.sunriseOffsetMin)
         put("fullScreenOnFastEnd", s.fullScreenOnFastEnd)
         put("fullScreenOnEatEnd", s.fullScreenOnEatEnd)
-        put("allowSoundInDnd", s.allowSoundInDnd)
+        put("alertSoundModeId", s.alertSoundModeId)
         put("ongoingNotificationEnabled", s.ongoingNotificationEnabled)
+        put("ongoingCountdownMode", s.ongoingCountdownMode)
         put("phaseNotificationsEnabled", s.phaseNotificationsEnabled)
         put("preferExactAlarm", s.preferExactAlarm)
         put("snoozeMinutes", s.snoozeMinutes)
+        put("fullScreenKeepScreenSec", s.fullScreenKeepScreenSec)
+        put("fullScreenAutoCloseMin", s.fullScreenAutoCloseMin)
         put("themeModeId", s.themeModeId)
         put("showMoodAndNote", s.showMoodAndNote)
+        put("autoUpdateCheck", s.autoUpdateCheck)
         put("onboarded", s.onboarded)
     }
 
@@ -196,7 +199,6 @@ object Backup {
             customEatHours = obj.optInt("customEatHours", d.customEatHours),
             autoEatingWindow = obj.optBoolean("autoEatingWindow", d.autoEatingWindow),
             streakRuleId = obj.optString("streakRuleId", d.streakRuleId),
-            weeklyRestLimit = obj.optInt("weeklyRestLimit", d.weeklyRestLimit),
             useGpsLocation = obj.optBoolean("useGpsLocation", d.useGpsLocation),
             cityName = obj.optString("cityName", d.cityName),
             latitude = obj.optDouble("latitude", d.latitude),
@@ -205,13 +207,17 @@ object Backup {
             sunriseOffsetMin = obj.optInt("sunriseOffsetMin", d.sunriseOffsetMin),
             fullScreenOnFastEnd = obj.optBoolean("fullScreenOnFastEnd", d.fullScreenOnFastEnd),
             fullScreenOnEatEnd = obj.optBoolean("fullScreenOnEatEnd", d.fullScreenOnEatEnd),
-            allowSoundInDnd = obj.optBoolean("allowSoundInDnd", d.allowSoundInDnd),
+            alertSoundModeId = obj.optString("alertSoundModeId", d.alertSoundModeId),
             ongoingNotificationEnabled = obj.optBoolean("ongoingNotificationEnabled", d.ongoingNotificationEnabled),
+            ongoingCountdownMode = obj.optBoolean("ongoingCountdownMode", d.ongoingCountdownMode),
             phaseNotificationsEnabled = obj.optBoolean("phaseNotificationsEnabled", d.phaseNotificationsEnabled),
             preferExactAlarm = obj.optBoolean("preferExactAlarm", d.preferExactAlarm),
             snoozeMinutes = obj.optInt("snoozeMinutes", d.snoozeMinutes),
+            fullScreenKeepScreenSec = obj.optInt("fullScreenKeepScreenSec", d.fullScreenKeepScreenSec),
+            fullScreenAutoCloseMin = obj.optInt("fullScreenAutoCloseMin", d.fullScreenAutoCloseMin),
             themeModeId = obj.optString("themeModeId", d.themeModeId),
             showMoodAndNote = obj.optBoolean("showMoodAndNote", d.showMoodAndNote),
+            autoUpdateCheck = obj.optBoolean("autoUpdateCheck", d.autoUpdateCheck),
             onboarded = obj.optBoolean("onboarded", true)
         )
     }

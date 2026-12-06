@@ -1,9 +1,13 @@
 package com.lyldz.fasila.ui
 
+import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,17 +16,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -38,27 +49,59 @@ import androidx.compose.ui.unit.dp
 import com.lyldz.fasila.R
 import com.lyldz.fasila.core.FastingProtocol
 import com.lyldz.fasila.core.TurkeyCities
+import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.ui.theme.LocalFasilaColors
+import kotlin.math.roundToInt
 
 @Composable
 fun OnboardingScreen(
     onRequestPermissions: () -> Unit,
-    onComplete: (FastingProtocol, String) -> Unit,
+    onRequestGpsLocation: ((ResolvedLocation) -> Unit) -> Unit,
+    onComplete: (FastingProtocol, Int, Int, String, Double, Double, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val colors = LocalFasilaColors.current
+    val permHealth = rememberPermissionHealth()
+
     var step by remember { mutableIntStateOf(0) }
     var chosenProtocol by remember { mutableStateOf(FastingProtocol.P16_8) }
+    var customFastHours by remember { mutableIntStateOf(16) }
+    var customEatHours by remember { mutableIntStateOf(8) }
     var chosenCity by remember { mutableStateOf(TurkeyCities.defaultCity.name) }
+    var chosenLat by remember { mutableDoubleStateOf(TurkeyCities.defaultCity.latitude) }
+    var chosenLon by remember { mutableDoubleStateOf(TurkeyCities.defaultCity.longitude) }
+    var useGps by remember { mutableStateOf(false) }
+    var showCityPicker by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = step > 0) {
+        step--
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Spacer(Modifier.height(12.dp))
+        // 3 adımlı ilerleme çubuğu
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            repeat(3) { idx ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (idx <= step) colors.copper else colors.track)
+                )
+            }
+        }
 
         when (step) {
             0 -> {
@@ -111,13 +154,6 @@ fun OnboardingScreen(
                 }
             }
             1 -> {
-                val quickProtocols = listOf(
-                    FastingProtocol.P14_10,
-                    FastingProtocol.P16_8,
-                    FastingProtocol.P18_6,
-                    FastingProtocol.P20_4,
-                    FastingProtocol.CIRCADIAN
-                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.onb_protocol_title),
@@ -125,8 +161,11 @@ fun OnboardingScreen(
                         color = colors.text
                     )
                     Spacer(Modifier.height(12.dp))
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(quickProtocols, key = { it.id }) { proto ->
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(FastingProtocol.entries, key = { it.id }) { proto ->
                             val selected = chosenProtocol == proto
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
@@ -148,6 +187,87 @@ fun OnboardingScreen(
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = colors.mutedText
                                     )
+                                    if (proto == FastingProtocol.CUSTOM && selected) {
+                                        Spacer(Modifier.height(10.dp))
+                                        Text(
+                                            text = stringResource(R.string.protocol_custom_fast_label, customFastHours),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.text
+                                        )
+                                        Slider(
+                                            value = customFastHours.toFloat(),
+                                            onValueChange = { customFastHours = it.roundToInt() },
+                                            valueRange = 1f..72f
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.protocol_custom_eat_label, customEatHours),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.text
+                                        )
+                                        Slider(
+                                            value = customEatHours.toFloat(),
+                                            onValueChange = { customEatHours = it.roundToInt() },
+                                            valueRange = 1f..24f
+                                        )
+                                    }
+                                    if (proto.isCircadian && selected) {
+                                        Spacer(Modifier.height(10.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = colors.background,
+                                            border = BorderStroke(1.dp, colors.cardBorder),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(12.dp)) {
+                                                Text(
+                                                    text = stringResource(R.string.onb_city_card_title),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colors.mutedText
+                                                )
+                                                Spacer(Modifier.height(2.dp))
+                                                Text(
+                                                    text = if (useGps) "$chosenCity (GPS)" else chosenCity,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = colors.indigo
+                                                )
+                                                Spacer(Modifier.height(8.dp))
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    OutlinedButton(
+                                                        onClick = {
+                                                            onRequestGpsLocation { res ->
+                                                                chosenCity = res.displayName
+                                                                chosenLat = res.latitude
+                                                                chosenLon = res.longitude
+                                                                useGps = true
+                                                            }
+                                                        },
+                                                        modifier = Modifier.weight(1f),
+                                                        shape = RoundedCornerShape(12.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = stringResource(R.string.action_find_gps),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = colors.indigo
+                                                        )
+                                                    }
+                                                    OutlinedButton(
+                                                        onClick = { showCityPicker = true },
+                                                        modifier = Modifier.weight(1f),
+                                                        shape = RoundedCornerShape(12.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = stringResource(R.string.action_select_city),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = colors.text
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -155,35 +275,145 @@ fun OnboardingScreen(
                 }
             }
             else -> {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.onb_perm_title),
                         style = MaterialTheme.typography.headlineMedium,
-                        color = colors.text,
-                        textAlign = TextAlign.Center
+                        color = colors.text
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = stringResource(R.string.onb_perm_body),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = colors.mutedText,
-                        textAlign = TextAlign.Center
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.mutedText
                     )
-                    Spacer(Modifier.height(24.dp))
-                    OutlinedButton(
-                        onClick = onRequestPermissions,
-                        shape = RoundedCornerShape(18.dp)
-                    ) {
-                        Text(stringResource(R.string.perm_notif_grant), color = colors.indigo)
+                    Spacer(Modifier.height(14.dp))
+
+                    val checklist = buildList {
+                        add(
+                            Triple(
+                                R.string.perm_notif_title,
+                                R.string.perm_notif_desc,
+                                permHealth.notifications to onRequestPermissions
+                            )
+                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            add(
+                                Triple(
+                                    R.string.perm_fullscreen_title,
+                                    R.string.perm_fullscreen_desc,
+                                    permHealth.fullScreenIntent to { openFullScreenIntentSettings(context) }
+                                )
+                            )
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            add(
+                                Triple(
+                                    R.string.perm_exact_title,
+                                    R.string.perm_exact_desc,
+                                    permHealth.exactAlarm to { openExactAlarmSettings(context) }
+                                )
+                            )
+                        }
+                        add(
+                            Triple(
+                                R.string.perm_battery_title,
+                                R.string.perm_battery_desc,
+                                permHealth.batteryUnrestricted to { openBatteryOptimizationSettings(context) }
+                            )
+                        )
+                        if (chosenProtocol.isCircadian) {
+                            add(
+                                Triple(
+                                    R.string.perm_location_title,
+                                    R.string.perm_location_desc,
+                                    permHealth.location to {
+                                        onRequestGpsLocation { res ->
+                                            chosenCity = res.displayName
+                                            chosenLat = res.latitude
+                                            chosenLon = res.longitude
+                                            useGps = true
+                                        }
+                                    }
+                                )
+                            )
+                        }
                     }
+
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(checklist, key = { it.first }) { (titleRes, descRes, statusAction) ->
+                            val (granted, onGrant) = statusAction
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = colors.card,
+                                border = BorderStroke(1.dp, colors.cardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                        Text(
+                                            text = stringResource(titleRes),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = colors.text
+                                        )
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(
+                                            text = stringResource(descRes),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.mutedText
+                                        )
+                                    }
+                                    if (granted) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = colors.indigoSoft
+                                        ) {
+                                            Text(
+                                                text = "✓ ${stringResource(R.string.perm_ready_badge)}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = colors.indigo,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = onGrant,
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.perm_grant_short),
+                                                color = colors.copper,
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.onb_perm_skip_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.mutedText,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
 
+        Spacer(Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -194,7 +424,7 @@ fun OnboardingScreen(
                     shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.height(52.dp)
                 ) {
-                    Text(stringResource(R.string.action_cancel))
+                    Text(stringResource(R.string.action_back))
                 }
             }
             Button(
@@ -202,7 +432,15 @@ fun OnboardingScreen(
                     if (step < 2) {
                         step++
                     } else {
-                        onComplete(chosenProtocol, chosenCity)
+                        onComplete(
+                            chosenProtocol,
+                            customFastHours,
+                            customEatHours,
+                            chosenCity,
+                            chosenLat,
+                            chosenLon,
+                            useGps
+                        )
                     }
                 },
                 shape = RoundedCornerShape(24.dp),
@@ -221,5 +459,54 @@ fun OnboardingScreen(
                 )
             }
         }
+    }
+
+    if (showCityPicker) {
+        var query by remember { mutableStateOf("") }
+        val filtered = remember(query) { TurkeyCities.search(query) }
+        AlertDialog(
+            onDismissRequest = { showCityPicker = false },
+            title = { Text(stringResource(R.string.pref_city)) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        placeholder = { Text(stringResource(R.string.search_city_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    LazyColumn(modifier = Modifier.height(280.dp)) {
+                        items(filtered, key = { it.name }) { city ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        chosenCity = city.name
+                                        chosenLat = city.latitude
+                                        chosenLon = city.longitude
+                                        useGps = false
+                                        showCityPicker = false
+                                    }
+                                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = city.name,
+                                    color = if (city.name == chosenCity) colors.copper else colors.text,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCityPicker = false }) {
+                    Text(stringResource(R.string.action_close))
+                }
+            }
+        )
     }
 }

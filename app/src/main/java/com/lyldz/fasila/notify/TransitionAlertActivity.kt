@@ -41,7 +41,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
@@ -58,6 +57,7 @@ import com.lyldz.fasila.R
 import com.lyldz.fasila.core.FastingProtocol
 import com.lyldz.fasila.core.MetabolicPhase
 import com.lyldz.fasila.core.SolarCalculator
+import com.lyldz.fasila.core.TurkeyCities
 import com.lyldz.fasila.data.FasilaDatabase
 import com.lyldz.fasila.data.FasilaRepository
 import com.lyldz.fasila.data.SessionEntity
@@ -66,6 +66,7 @@ import com.lyldz.fasila.ui.Format
 import com.lyldz.fasila.ui.theme.FasilaTheme
 import com.lyldz.fasila.ui.theme.LocalFasilaColors
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.ZoneId
 
 enum class TransitionKind {
@@ -85,18 +86,40 @@ private data class AlertPayload(
     val startMs: Long,
     val targetMs: Long,
     val cityName: String,
+    val latitude: Double,
+    val longitude: Double,
+    val sunriseOffsetMin: Int,
+    val sunsetOffsetMin: Int,
+    val autoEatingWindow: Boolean,
+    val snoozeMinutes: Int,
+    val keepScreenSec: Int,
+    val autoCloseMin: Int,
     val isTest: Boolean
 )
 
 /**
- * Tam Vakti (PrayerAlertActivity) yaklaşımı + Palet 3 sağdaki düzen (Senaryo 2):
- * Kilit ekranı üstünde açılır, OLED/pil koruması için 60 sn ekran ışığı ve 5 dk otomatik kapanma uygular.
+ * Kilit ekranı üstünde açılır; ayarlanabilir ekran ışığı ve otomatik kapanma süreleriyle OLED/pil koruması uygular.
  */
 class TransitionAlertActivity : ComponentActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var payloadState by mutableStateOf(
-        AlertPayload(TransitionKind.FAST_DONE, FastingProtocol.P16_8.id, 0L, 0L, "İstanbul", false)
+        AlertPayload(
+            kind = TransitionKind.FAST_DONE,
+            protocolId = FastingProtocol.P16_8.id,
+            startMs = 0L,
+            targetMs = 0L,
+            cityName = TurkeyCities.defaultCity.name,
+            latitude = TurkeyCities.defaultCity.latitude,
+            longitude = TurkeyCities.defaultCity.longitude,
+            sunriseOffsetMin = 0,
+            sunsetOffsetMin = 0,
+            autoEatingWindow = true,
+            snoozeMinutes = 30,
+            keepScreenSec = 60,
+            autoCloseMin = 5,
+            isTest = false
+        )
     )
 
     private val screenOffReceiver = object : BroadcastReceiver() {
@@ -125,7 +148,7 @@ class TransitionAlertActivity : ComponentActivity() {
             IntentFilter(Intent.ACTION_SCREEN_OFF),
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
-        scheduleTimeouts()
+        scheduleTimeouts(payloadState)
 
         setContent {
             FasilaTheme(darkTheme = true) {
@@ -133,6 +156,8 @@ class TransitionAlertActivity : ComponentActivity() {
                     payload = payloadState,
                     onPrimaryAction = { handlePrimaryAction() },
                     onExtendAction = { handleExtendAction() },
+                    onOpenApp = { openMainApp() },
+                    onMarkRestToday = { handleMarkRestToday() },
                     onDismiss = {
                         Notifier.cancelTransitionAlert(this)
                         finishAndRemoveTask()
@@ -145,8 +170,9 @@ class TransitionAlertActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        payloadState = parseIntent(intent)
-        scheduleTimeouts()
+        val parsed = parseIntent(intent)
+        payloadState = parsed
+        scheduleTimeouts(parsed)
     }
 
     override fun onDestroy() {
@@ -162,9 +188,35 @@ class TransitionAlertActivity : ComponentActivity() {
         val targetMs = src?.getLongExtra(EXTRA_TARGET_MS, now)?.takeIf { it > 0L } ?: now
         val startMs = src?.getLongExtra(EXTRA_START_MS, targetMs - 16 * 3_600_000L)
             ?.takeIf { it > 0L } ?: (targetMs - 16 * 3_600_000L)
-        val city = src?.getStringExtra(EXTRA_CITY)?.take(40)?.ifBlank { "İstanbul" } ?: "İstanbul"
+        val city = src?.getStringExtra(EXTRA_CITY)?.take(64)?.ifBlank { TurkeyCities.defaultCity.name }
+            ?: TurkeyCities.defaultCity.name
+        val lat = src?.getDoubleExtra(EXTRA_LATITUDE, TurkeyCities.defaultCity.latitude)
+            ?.takeIf { it.isFinite() }?.coerceIn(-89.9, 89.9) ?: TurkeyCities.defaultCity.latitude
+        val lon = src?.getDoubleExtra(EXTRA_LONGITUDE, TurkeyCities.defaultCity.longitude)
+            ?.takeIf { it.isFinite() }?.coerceIn(-180.0, 180.0) ?: TurkeyCities.defaultCity.longitude
+        val sunriseOff = (src?.getIntExtra(EXTRA_SUNRISE_OFFSET_MIN, 0) ?: 0).coerceIn(-120, 120)
+        val sunsetOff = (src?.getIntExtra(EXTRA_SUNSET_OFFSET_MIN, 0) ?: 0).coerceIn(-120, 120)
+        val autoEat = src?.getBooleanExtra(EXTRA_AUTO_EATING, true) ?: true
+        val snooze = (src?.getIntExtra(EXTRA_SNOOZE_MIN, 30) ?: 30).coerceIn(5, 120)
+        val keepSec = (src?.getIntExtra(EXTRA_KEEP_SCREEN_SEC, 60) ?: 60).coerceIn(15, 300)
+        val closeMin = (src?.getIntExtra(EXTRA_AUTO_CLOSE_MIN, 5) ?: 5).coerceIn(1, 30)
         val isTest = src?.getBooleanExtra(EXTRA_IS_TEST, false) ?: false
-        return AlertPayload(kind, protocolId, startMs, targetMs, city, isTest)
+        return AlertPayload(
+            kind = kind,
+            protocolId = protocolId,
+            startMs = startMs,
+            targetMs = targetMs,
+            cityName = city,
+            latitude = lat,
+            longitude = lon,
+            sunriseOffsetMin = sunriseOff,
+            sunsetOffsetMin = sunsetOff,
+            autoEatingWindow = autoEat,
+            snoozeMinutes = snooze,
+            keepScreenSec = keepSec,
+            autoCloseMin = closeMin,
+            isTest = isTest
+        )
     }
 
     private fun showOverLockscreen() {
@@ -180,11 +232,17 @@ class TransitionAlertActivity : ComponentActivity() {
         }
     }
 
-    private fun scheduleTimeouts() {
+    private fun scheduleTimeouts(payload: AlertPayload) {
         handler.removeCallbacksAndMessages(null)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        handler.postDelayed({ window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }, KEEP_SCREEN_MS)
-        handler.postDelayed({ finishAndRemoveTask() }, AUTO_CLOSE_MS)
+        handler.postDelayed(
+            { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) },
+            payload.keepScreenSec * 1000L
+        )
+        handler.postDelayed(
+            { finishAndRemoveTask() },
+            payload.autoCloseMin * 60_000L
+        )
     }
 
     private fun handlePrimaryAction() {
@@ -204,6 +262,48 @@ class TransitionAlertActivity : ComponentActivity() {
                 FasilaApp.syncSystemSurfaces(applicationContext)
             }
         }
+        openMainApp()
+    }
+
+    private fun handleExtendAction() {
+        val current = payloadState
+        Notifier.cancelTransitionAlert(this)
+        if (!current.isTest) {
+            FasilaApp.appScope.launch {
+                val settingsStore = SettingsStore(applicationContext)
+                val repo = FasilaRepository(
+                    dao = FasilaDatabase.get(applicationContext).dao(),
+                    settingsStore = settingsStore
+                )
+                repo.extendActiveTarget(current.snoozeMinutes)
+                FasilaApp.syncSystemSurfaces(applicationContext)
+            }
+        }
+        finishAndRemoveTask()
+    }
+
+    private fun handleMarkRestToday() {
+        val current = payloadState
+        Notifier.cancelTransitionAlert(this)
+        if (!current.isTest) {
+            FasilaApp.appScope.launch {
+                val repo = FasilaRepository(
+                    dao = FasilaDatabase.get(applicationContext).dao(),
+                    settingsStore = SettingsStore(applicationContext)
+                )
+                val todayEpoch = Instant.ofEpochMilli(System.currentTimeMillis())
+                    .atZone(ZoneId.systemDefault())
+                    .toLocalDate()
+                    .toEpochDay()
+                repo.toggleRestDay(todayEpoch, isRest = true)
+                FasilaApp.syncSystemSurfaces(applicationContext)
+            }
+        }
+        finishAndRemoveTask()
+    }
+
+    private fun openMainApp() {
+        Notifier.cancelTransitionAlert(this)
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         if (km?.isKeyguardLocked == true) {
             km.requestDismissKeyguard(this, null)
@@ -216,34 +316,21 @@ class TransitionAlertActivity : ComponentActivity() {
         finishAndRemoveTask()
     }
 
-    private fun handleExtendAction() {
-        val current = payloadState
-        Notifier.cancelTransitionAlert(this)
-        if (!current.isTest) {
-            FasilaApp.appScope.launch {
-                val settingsStore = SettingsStore(applicationContext)
-                val settings = settingsStore.current()
-                val repo = FasilaRepository(
-                    dao = FasilaDatabase.get(applicationContext).dao(),
-                    settingsStore = settingsStore
-                )
-                repo.extendActiveTarget(settings.snoozeMinutes)
-                FasilaApp.syncSystemSurfaces(applicationContext)
-            }
-        }
-        finishAndRemoveTask()
-    }
-
     companion object {
         const val EXTRA_KIND = "extra_kind"
         const val EXTRA_PROTOCOL = "extra_protocol"
         const val EXTRA_START_MS = "extra_start_ms"
         const val EXTRA_TARGET_MS = "extra_target_ms"
         const val EXTRA_CITY = "extra_city"
+        const val EXTRA_LATITUDE = "extra_latitude"
+        const val EXTRA_LONGITUDE = "extra_longitude"
+        const val EXTRA_SUNRISE_OFFSET_MIN = "extra_sunrise_offset_min"
+        const val EXTRA_SUNSET_OFFSET_MIN = "extra_sunset_offset_min"
+        const val EXTRA_AUTO_EATING = "extra_auto_eating"
+        const val EXTRA_SNOOZE_MIN = "extra_snooze_min"
+        const val EXTRA_KEEP_SCREEN_SEC = "extra_keep_screen_sec"
+        const val EXTRA_AUTO_CLOSE_MIN = "extra_auto_close_min"
         const val EXTRA_IS_TEST = "extra_is_test"
-
-        private const val KEEP_SCREEN_MS = 60_000L
-        private const val AUTO_CLOSE_MS = 300_000L
     }
 }
 
@@ -252,20 +339,29 @@ private fun TransitionAlertScreen(
     payload: AlertPayload,
     onPrimaryAction: () -> Unit,
     onExtendAction: () -> Unit,
+    onOpenApp: () -> Unit,
+    onMarkRestToday: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val colors = LocalFasilaColors.current
     val zone = ZoneId.systemDefault()
     val protocol = FastingProtocol.fromId(payload.protocolId)
+    val isCircadian = protocol.isCircadian || payload.kind == TransitionKind.CIRCADIAN_SUNSET
 
-    val badgeText = when (payload.kind) {
-        TransitionKind.FAST_DONE -> stringResource(R.string.alert_badge_fast_done)
-        TransitionKind.EAT_DONE -> stringResource(R.string.alert_badge_eat_done)
-        TransitionKind.CIRCADIAN_SUNSET -> stringResource(R.string.alert_badge_circadian)
+    val badgeText = when {
+        isCircadian && payload.kind == TransitionKind.FAST_DONE ->
+            stringResource(R.string.alert_badge_fast_done)
+        payload.kind == TransitionKind.CIRCADIAN_SUNSET ->
+            stringResource(R.string.alert_badge_circadian)
+        payload.kind == TransitionKind.FAST_DONE ->
+            stringResource(R.string.alert_badge_fast_done)
+        else ->
+            stringResource(R.string.alert_badge_eat_done)
     }
 
-    val contextLabel = when (payload.kind) {
-        TransitionKind.CIRCADIAN_SUNSET -> "${payload.cityName} · Gün Batımı"
+    val contextLabel = when {
+        payload.kind == TransitionKind.CIRCADIAN_SUNSET -> "${payload.cityName} · Gün Batımı"
+        isCircadian -> "${payload.cityName} · Gün Doğumu"
         else -> protocol.title
     }
 
@@ -277,21 +373,22 @@ private fun TransitionAlertScreen(
     val subLabel = when (payload.kind) {
         TransitionKind.FAST_DONE ->
             "${Format.relativeDateTime(payload.startMs, zoneId = zone)} → ${Format.timeOnly(payload.targetMs, zone)}"
-        else -> stringResource(R.string.alert_badge_eat_done)
+        TransitionKind.CIRCADIAN_SUNSET -> stringResource(R.string.alert_badge_circadian)
+        TransitionKind.EAT_DONE -> stringResource(R.string.alert_badge_eat_done)
     }
 
-    val boxTitle = when (payload.kind) {
-        TransitionKind.FAST_DONE -> {
+    val boxTitle = when {
+        payload.kind == TransitionKind.FAST_DONE -> {
             val phase = MetabolicPhase.atElapsedMs((payload.targetMs - payload.startMs).coerceAtLeast(0L))
             "Evre ${phase.index} · ${phase.title}"
         }
-        TransitionKind.CIRCADIAN_SUNSET -> {
+        payload.kind == TransitionKind.CIRCADIAN_SUNSET -> {
             val nextSunrise = SolarCalculator.nextFastingTargetMs(
                 startEpochMs = payload.targetMs,
-                latitude = 41.0082,
-                longitude = 28.9784,
+                latitude = payload.latitude,
+                longitude = payload.longitude,
                 zoneId = zone,
-                sunriseOffsetMin = 0
+                sunriseOffsetMin = payload.sunriseOffsetMin
             )
             stringResource(
                 R.string.alert_circadian_window,
@@ -300,12 +397,18 @@ private fun TransitionAlertScreen(
                 Format.compactHmFromMs(nextSunrise - payload.targetMs)
             )
         }
-        TransitionKind.EAT_DONE -> stringResource(R.string.action_start_fast)
+        else -> stringResource(R.string.action_start_fast)
     }
 
-    val boxSubtitle = when (payload.kind) {
-        TransitionKind.FAST_DONE -> stringResource(R.string.alert_subtitle_fast_done)
-        else -> stringResource(R.string.alert_subtitle_eat_done)
+    val boxSubtitle = when {
+        payload.kind == TransitionKind.CIRCADIAN_SUNSET ->
+            stringResource(R.string.alert_circadian_sunset_sub)
+        isCircadian && payload.kind == TransitionKind.FAST_DONE ->
+            stringResource(R.string.alert_circadian_sunrise_sub)
+        payload.kind == TransitionKind.FAST_DONE ->
+            stringResource(R.string.alert_subtitle_fast_done)
+        else ->
+            stringResource(R.string.alert_subtitle_eat_done)
     }
 
     Box(
@@ -367,7 +470,8 @@ private fun TransitionAlertScreen(
                 Text(
                     text = contextLabel,
                     style = MaterialTheme.typography.titleMedium,
-                    color = colors.text
+                    color = colors.text,
+                    textAlign = TextAlign.Center
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -416,54 +520,102 @@ private fun TransitionAlertScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Button(
-                    onClick = onPrimaryAction,
-                    shape = RoundedCornerShape(28.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.copper,
-                        contentColor = colors.onAccent
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (payload.kind == TransitionKind.FAST_DONE) R.string.alert_action_finish_and_eat
-                            else R.string.alert_action_start_fast
+                if (isCircadian) {
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(28.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.copper,
+                            contentColor = colors.onAccent
                         ),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_ok_close),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
-                OutlinedButton(
-                    onClick = onExtendAction,
-                    shape = RoundedCornerShape(26.dp),
-                    border = BorderStroke(1.5.dp, colors.cardBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    Text(
-                        text = stringResource(
-                            if (payload.kind == TransitionKind.FAST_DONE) R.string.action_extend_30
-                            else R.string.action_delay_30
-                        ),
-                        color = colors.text,
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
+                    OutlinedButton(
+                        onClick = onOpenApp,
+                        shape = RoundedCornerShape(26.dp),
+                        border = BorderStroke(1.5.dp, colors.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_open_app),
+                            color = colors.text,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
 
-                TextButton(onClick = onDismiss) {
-                    Text(
-                        text = stringResource(
-                            if (payload.kind == TransitionKind.FAST_DONE) R.string.alert_action_close_continue
-                            else R.string.action_close
+                    TextButton(onClick = onMarkRestToday) {
+                        Text(
+                            text = stringResource(R.string.action_mark_rest_today),
+                            color = colors.indigo,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                } else {
+                    val primaryText = when {
+                        payload.kind == TransitionKind.FAST_DONE && payload.autoEatingWindow ->
+                            stringResource(R.string.alert_action_finish_and_eat)
+                        payload.kind == TransitionKind.FAST_DONE ->
+                            stringResource(R.string.alert_action_finish_only)
+                        else -> stringResource(R.string.alert_action_start_fast)
+                    }
+                    Button(
+                        onClick = onPrimaryAction,
+                        shape = RoundedCornerShape(28.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.copper,
+                            contentColor = colors.onAccent
                         ),
-                        color = colors.mutedText,
-                        style = MaterialTheme.typography.labelLarge
-                    )
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                    ) {
+                        Text(
+                            text = primaryText,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onExtendAction,
+                        shape = RoundedCornerShape(26.dp),
+                        border = BorderStroke(1.5.dp, colors.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Text(
+                            text = stringResource(
+                                if (payload.kind == TransitionKind.FAST_DONE) R.string.action_extend_dynamic
+                                else R.string.action_delay_dynamic,
+                                payload.snoozeMinutes
+                            ),
+                            color = colors.text,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+
+                    TextButton(onClick = onDismiss) {
+                        Text(
+                            text = stringResource(
+                                if (payload.kind == TransitionKind.FAST_DONE) R.string.alert_action_close_continue
+                                else R.string.action_close
+                            ),
+                            color = colors.mutedText,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
         }

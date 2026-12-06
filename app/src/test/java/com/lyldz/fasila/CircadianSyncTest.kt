@@ -13,6 +13,7 @@ import com.lyldz.fasila.data.SettingsStore
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -50,7 +51,8 @@ class CircadianSyncTest {
                     latitude = 39.9334,
                     longitude = 32.8597,
                     sunsetOffsetMin = 0,
-                    sunriseOffsetMin = 0
+                    sunriseOffsetMin = 0,
+                    circadianSkippedUntilMs = 0L
                 )
             }
         }
@@ -130,5 +132,69 @@ class CircadianSyncTest {
         repo.syncCircadianState(nightMs, zone)
         val active = repo.getActiveSession()
         assertNull(active)
+    }
+
+    @Test
+    fun earlyEndCircadianFastSkipsUntilSunriseThenResumesAtNextSunset() = runBlocking {
+        val date = LocalDate.of(2026, 6, 15)
+        val solar = SolarCalculator.calculate(date, 39.9334, 32.8597, zone)
+        val nextDaySolar = SolarCalculator.calculate(date.plusDays(1), 39.9334, 32.8597, zone)
+        val nightMs = solar.sunsetEpochMs + 30 * 60_000L
+
+        repo.syncCircadianState(nightMs, zone)
+        val started = repo.getActiveSession()
+        assertNotNull(started)
+
+        val earlyEndMs = nightMs + 60 * 60_000L
+        val outcome = repo.endActiveFastWithOutcome(earlyEndMs, null, null, zoneId = zone)
+        assertNotNull(outcome)
+        assertNull(outcome!!.autoEatingSessionId)
+        assertNull(repo.getActiveSession())
+        assertTrue(store.current().circadianSkippedUntilMs > earlyEndMs)
+
+        // Aynı gece syncCircadianState çağrılırsa orucu yeniden başlatmaz ve yeme açmaz
+        val laterSameNightMs = nightMs + 120 * 60_000L
+        val resyncNight = repo.syncCircadianState(laterSameNightMs, zone)
+        assertFalse(resyncNight)
+        assertNull(repo.getActiveSession())
+
+        // Gün doğumu sonrası skip kalkar ve gündüz yeme penceresi başlar
+        val afterSunriseMs = nextDaySolar.sunriseEpochMs + 15 * 60_000L
+        val resyncDay = repo.syncCircadianState(afterSunriseMs, zone)
+        assertTrue(resyncDay)
+        assertEquals(0L, store.current().circadianSkippedUntilMs)
+        val dayEating = repo.getActiveSession()
+        assertNotNull(dayEating)
+        assertEquals(SessionKind.EATING.name, dayEating!!.phaseType)
+
+        // Ertesi gün batımı sonrası otomatik gece orucu tekrar başlar
+        val nextNightMs = nextDaySolar.sunsetEpochMs + 15 * 60_000L
+        val resyncNextNight = repo.syncCircadianState(nextNightMs, zone)
+        assertTrue(resyncNextNight)
+        val nextFast = repo.getActiveSession()
+        assertNotNull(nextFast)
+        assertEquals(SessionKind.FASTING.name, nextFast!!.phaseType)
+    }
+
+    @Test
+    fun undoLastFastEndRestoresActiveFastAndDeletesAutoEating() = runBlocking {
+        store.update { it.copy(protocolId = FastingProtocol.P16_8.id, autoEatingWindow = true) }
+        val startMs = 1_700_000_000_000L
+        repo.startFast(startMs, zoneId = zone)
+
+        val outcome = repo.endActiveFastWithOutcome(startMs + 2 * 3_600_000L, null, null, zoneId = zone)
+        assertNotNull(outcome)
+        assertNotNull(outcome!!.autoEatingSessionId)
+        assertEquals(SessionKind.EATING.name, repo.getActiveSession()?.phaseType)
+
+        val undone = repo.undoLastFastEnd(outcome)
+        assertTrue(undone)
+
+        val restored = repo.getActiveSession()
+        assertNotNull(restored)
+        assertEquals(SessionKind.FASTING.name, restored!!.phaseType)
+        assertEquals(startMs, restored.startEpochMs)
+        assertNull(restored.endEpochMs)
+        assertEquals(1, db.dao().getAllSessions().size)
     }
 }

@@ -1,19 +1,13 @@
 package com.lyldz.fasila.ui
 
-import android.Manifest
-import android.app.AlarmManager
-import android.app.NotificationManager
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -37,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,16 +42,25 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.lyldz.fasila.R
 import com.lyldz.fasila.core.StreakRule
 import com.lyldz.fasila.core.TurkeyCities
+import com.lyldz.fasila.data.AlertSoundMode
 import com.lyldz.fasila.data.FasilaSettings
 import com.lyldz.fasila.data.ReleaseInfo
 import com.lyldz.fasila.data.ThemeMode
+import com.lyldz.fasila.notify.Notifier
 import com.lyldz.fasila.ui.theme.LocalFasilaColors
+import java.util.Locale
 import kotlin.math.roundToInt
 
+private data class MissingPermItem(
+    val titleRes: Int,
+    val descRes: Int,
+    val action: () -> Unit
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: FasilaUiState,
@@ -70,29 +75,47 @@ fun SettingsScreen(
     onResetDefaults: () -> Unit,
     onCheckUpdates: () -> Unit,
     onDownloadAndInstall: (ReleaseInfo) -> Unit,
+    onOpenInstallPermission: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val colors = LocalFasilaColors.current
     val s = state.settings
+    val permHealth = rememberPermissionHealth()
 
     var showCityPicker by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showAdvancedAlert by remember { mutableStateOf(false) }
 
-    val hasPostNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-    } else true
-
-    val hasFullScreenPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        nm?.canUseFullScreenIntent() ?: true
-    } else true
-
-    val hasExactAlarmPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-        am?.canScheduleExactAlarms() ?: true
-    } else true
+    val missingPerms = buildList {
+        if (!permHealth.notifications) {
+            add(MissingPermItem(R.string.perm_notif_title, R.string.perm_notif_desc, onRequestPostNotifPermission))
+        }
+        if (!permHealth.fullScreenIntent && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            add(
+                MissingPermItem(R.string.perm_fullscreen_title, R.string.perm_fullscreen_desc) {
+                    openFullScreenIntentSettings(context)
+                }
+            )
+        }
+        if (!permHealth.exactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            add(
+                MissingPermItem(R.string.perm_exact_title, R.string.perm_exact_desc) {
+                    openExactAlarmSettings(context)
+                }
+            )
+        }
+        if (!permHealth.batteryUnrestricted) {
+            add(
+                MissingPermItem(R.string.perm_battery_title, R.string.perm_battery_desc) {
+                    openBatteryOptimizationSettings(context)
+                }
+            )
+        }
+        if (s.protocol.isCircadian && !permHealth.location) {
+            add(MissingPermItem(R.string.perm_location_title, R.string.perm_location_desc, onRequestGpsLocation))
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -123,6 +146,9 @@ fun SettingsScreen(
 
         // 2. Sirkadiyen Konum ve Ofset
         item(key = "sec_circadian") {
+            var draftSunset by remember(s.sunsetOffsetMin) { mutableIntStateOf(s.sunsetOffsetMin) }
+            var draftSunrise by remember(s.sunriseOffsetMin) { mutableIntStateOf(s.sunriseOffsetMin) }
+
             SettingsCard(title = stringResource(R.string.sec_circadian)) {
                 Row(
                     modifier = Modifier
@@ -158,32 +184,40 @@ fun SettingsScreen(
                 ) {
                     Text(stringResource(R.string.pref_use_gps), color = colors.indigo)
                 }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = stringResource(R.string.pref_use_gps_sub),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.mutedText
+                )
 
-                Spacer(Modifier.height(8.dp))
-                val sunsetTxt = if (s.sunsetOffsetMin > 0) "+${s.sunsetOffsetMin}" else "${s.sunsetOffsetMin}"
+                Spacer(Modifier.height(10.dp))
+                val sunsetTxt = if (draftSunset > 0) "+$draftSunset" else "$draftSunset"
                 Text(
                     text = stringResource(R.string.pref_sunset_offset, sunsetTxt),
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.text
                 )
                 Slider(
-                    value = s.sunsetOffsetMin.toFloat(),
-                    onValueChange = { v ->
-                        onUpdateSettings { it.copy(sunsetOffsetMin = (v / 5f).roundToInt() * 5) }
+                    value = draftSunset.toFloat(),
+                    onValueChange = { v -> draftSunset = (v / 5f).roundToInt() * 5 },
+                    onValueChangeFinished = {
+                        onUpdateSettings { it.copy(sunsetOffsetMin = draftSunset) }
                     },
                     valueRange = -120f..120f
                 )
 
-                val sunriseTxt = if (s.sunriseOffsetMin > 0) "+${s.sunriseOffsetMin}" else "${s.sunriseOffsetMin}"
+                val sunriseTxt = if (draftSunrise > 0) "+$draftSunrise" else "$draftSunrise"
                 Text(
                     text = stringResource(R.string.pref_sunrise_offset, sunriseTxt),
                     style = MaterialTheme.typography.labelMedium,
                     color = colors.text
                 )
                 Slider(
-                    value = s.sunriseOffsetMin.toFloat(),
-                    onValueChange = { v ->
-                        onUpdateSettings { it.copy(sunriseOffsetMin = (v / 5f).roundToInt() * 5) }
+                    value = draftSunrise.toFloat(),
+                    onValueChange = { v -> draftSunrise = (v / 5f).roundToInt() * 5 },
+                    onValueChangeFinished = {
+                        onUpdateSettings { it.copy(sunriseOffsetMin = draftSunrise) }
                     },
                     valueRange = -120f..120f
                 )
@@ -192,6 +226,13 @@ fun SettingsScreen(
 
         // 3. Tam Ekran ve Bildirimler
         item(key = "sec_notifications") {
+            var draftKeepSec by remember(s.fullScreenKeepScreenSec) {
+                mutableIntStateOf(s.fullScreenKeepScreenSec)
+            }
+            var draftCloseMin by remember(s.fullScreenAutoCloseMin) {
+                mutableIntStateOf(s.fullScreenAutoCloseMin)
+            }
+
             SettingsCard(title = stringResource(R.string.sec_notifications)) {
                 ToggleRow(
                     title = stringResource(R.string.pref_fs_fast_end),
@@ -207,12 +248,38 @@ fun SettingsScreen(
                     onCheckedChange = { v -> onUpdateSettings { it.copy(fullScreenOnEatEnd = v) } }
                 )
                 HorizontalDivider(color = colors.track)
-                ToggleRow(
-                    title = stringResource(R.string.pref_allow_sound_dnd),
-                    subtitle = stringResource(R.string.pref_allow_sound_dnd_sub),
-                    checked = s.allowSoundInDnd,
-                    onCheckedChange = { v -> onUpdateSettings { it.copy(allowSoundInDnd = v) } }
+
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.pref_alert_sound_mode),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.text
                 )
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AlertSoundMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = s.alertSoundMode == mode,
+                            onClick = { onUpdateSettings { it.copy(alertSoundModeId = mode.id) } },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
+                if (s.alertSoundMode == AlertSoundMode.SOUND_VIBRATE) {
+                    TextButton(
+                        onClick = { Notifier.openAlertSoundChannelSettings(context) }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.pref_system_sound),
+                            color = colors.indigo,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+
                 HorizontalDivider(color = colors.track)
                 ToggleRow(
                     title = stringResource(R.string.pref_ongoing_notif),
@@ -220,6 +287,15 @@ fun SettingsScreen(
                     checked = s.ongoingNotificationEnabled,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(ongoingNotificationEnabled = v) } }
                 )
+                if (s.ongoingNotificationEnabled) {
+                    HorizontalDivider(color = colors.track)
+                    ToggleRow(
+                        title = stringResource(R.string.pref_ongoing_countdown),
+                        subtitle = stringResource(R.string.pref_ongoing_countdown_sub),
+                        checked = s.ongoingCountdownMode,
+                        onCheckedChange = { v -> onUpdateSettings { it.copy(ongoingCountdownMode = v) } }
+                    )
+                }
                 HorizontalDivider(color = colors.track)
                 ToggleRow(
                     title = stringResource(R.string.pref_phase_notifs),
@@ -235,46 +311,73 @@ fun SettingsScreen(
                     onCheckedChange = { v -> onUpdateSettings { it.copy(preferExactAlarm = v) } }
                 )
 
-                if (!hasPostNotif) {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = onRequestPostNotifPermission,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.perm_notif_grant), color = colors.copper)
+                HorizontalDivider(color = colors.track)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.pref_snooze_duration),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.text
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(15, 30, 45, 60).forEach { mins ->
+                        FilterChip(
+                            selected = s.snoozeMinutes == mins,
+                            onClick = { onUpdateSettings { it.copy(snoozeMinutes = mins) } },
+                            label = { Text("$mins dk") }
+                        )
                     }
                 }
-                if (!hasFullScreenPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
-                                    Uri.parse("package:${context.packageName}")
-                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.perm_fullscreen_grant), color = colors.copper)
-                    }
+
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showAdvancedAlert = !showAdvancedAlert }
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.pref_advanced_alert),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = colors.indigo
+                    )
+                    Text(
+                        text = if (showAdvancedAlert) "▾" else "▸",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.mutedText
+                    )
                 }
-                if (!hasExactAlarmPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                    Uri.parse("package:${context.packageName}")
-                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
+                if (showAdvancedAlert) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(R.string.pref_keep_screen_sec, draftKeepSec),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.text
+                    )
+                    Slider(
+                        value = draftKeepSec.toFloat(),
+                        onValueChange = { v -> draftKeepSec = ((v / 15f).roundToInt() * 15).coerceIn(15, 300) },
+                        onValueChangeFinished = {
+                            onUpdateSettings { it.copy(fullScreenKeepScreenSec = draftKeepSec) }
                         },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.perm_exact_grant), color = colors.copper)
-                    }
+                        valueRange = 15f..300f
+                    )
+                    Text(
+                        text = stringResource(R.string.pref_auto_close_min, draftCloseMin),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.text
+                    )
+                    Slider(
+                        value = draftCloseMin.toFloat(),
+                        onValueChange = { v -> draftCloseMin = v.roundToInt().coerceIn(1, 30) },
+                        onValueChangeFinished = {
+                            onUpdateSettings { it.copy(fullScreenAutoCloseMin = draftCloseMin) }
+                        },
+                        valueRange = 1f..30f
+                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -288,7 +391,68 @@ fun SettingsScreen(
             }
         }
 
-        // 4. Seri, Görünüm ve Kayıt
+        // 4. İzin ve Pil Sağlığı
+        item(key = "sec_permissions") {
+            SettingsCard(title = stringResource(R.string.sec_permissions)) {
+                if (missingPerms.isEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "✓ ${stringResource(R.string.perm_all_ready)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.indigo
+                        )
+                    }
+                } else {
+                    Text(
+                        text = stringResource(R.string.perm_missing_count, missingPerms.size),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.copper
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    missingPerms.forEachIndexed { idx, item ->
+                        if (idx > 0) HorizontalDivider(color = colors.track)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    text = stringResource(item.titleRes),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.text
+                                )
+                                Text(
+                                    text = stringResource(item.descRes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.mutedText
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = item.action,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.perm_grant_short),
+                                    color = colors.copper,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Seri, Görünüm ve Kayıt
         item(key = "sec_appearance") {
             SettingsCard(title = stringResource(R.string.sec_appearance)) {
                 Text(
@@ -334,7 +498,7 @@ fun SettingsScreen(
             }
         }
 
-        // 5. Veri Yedekleme ve Sıfırlama
+        // 6. Veri Yedekleme ve Sıfırlama
         item(key = "sec_backup") {
             SettingsCard(title = stringResource(R.string.sec_backup)) {
                 Row(
@@ -366,7 +530,7 @@ fun SettingsScreen(
             }
         }
 
-        // 6. Uygulama ve Güncelleme
+        // 7. Uygulama ve Güncelleme
         item(key = "sec_about") {
             SettingsCard(title = stringResource(R.string.sec_about)) {
                 Text(
@@ -374,23 +538,33 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.text
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
+                ToggleRow(
+                    title = stringResource(R.string.pref_auto_update),
+                    subtitle = stringResource(R.string.pref_auto_update_sub),
+                    checked = s.autoUpdateCheck,
+                    onCheckedChange = { v -> onUpdateSettings { it.copy(autoUpdateCheck = v) } }
+                )
+                HorizontalDivider(color = colors.track)
+                Spacer(Modifier.height(8.dp))
+
                 when (val u = state.updateState) {
-                    UpdateUiState.Idle, UpdateUiState.UpToDate, UpdateUiState.Error -> {
+                    UpdateUiState.Idle, UpdateUiState.UpToDate, is UpdateUiState.Error -> {
                         if (u == UpdateUiState.UpToDate) {
                             Text(
                                 text = stringResource(R.string.update_up_to_date),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colors.indigo
                             )
-                        } else if (u == UpdateUiState.Error) {
+                            Spacer(Modifier.height(6.dp))
+                        } else if (u is UpdateUiState.Error) {
                             Text(
-                                text = stringResource(R.string.update_error),
+                                text = stringResource(u.messageRes),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colors.copper
                             )
+                            Spacer(Modifier.height(6.dp))
                         }
-                        Spacer(Modifier.height(6.dp))
                         OutlinedButton(
                             onClick = onCheckUpdates,
                             shape = RoundedCornerShape(14.dp)
@@ -398,22 +572,91 @@ fun SettingsScreen(
                             Text(stringResource(R.string.pref_check_update))
                         }
                     }
-                    UpdateUiState.Checking, UpdateUiState.Downloading -> {
+                    UpdateUiState.Checking -> {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = stringResource(R.string.update_checking),
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.mutedText
                         )
                     }
+                    is UpdateUiState.Downloading -> {
+                        val dlMb = formatMb(u.downloadedBytes)
+                        if (u.totalBytes > 0L) {
+                            val frac = (u.downloadedBytes.toFloat() / u.totalBytes.toFloat()).coerceIn(0f, 1f)
+                            val pct = (frac * 100f).roundToInt().coerceIn(0, 100)
+                            LinearProgressIndicator(
+                                progress = { frac },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = stringResource(
+                                    R.string.update_downloading_progress,
+                                    "%$pct",
+                                    dlMb,
+                                    formatMb(u.totalBytes)
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.copper
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = stringResource(R.string.update_downloading_indeterminate, dlMb),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.copper
+                            )
+                        }
+                    }
                     is UpdateUiState.Available -> {
                         Text(
                             text = stringResource(R.string.update_available, u.release.tag),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.titleMedium,
                             color = colors.copper
                         )
-                        Spacer(Modifier.height(6.dp))
-                        Button(onClick = { onDownloadAndInstall(u.release) }) {
+                        if (u.release.notes.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = colors.background,
+                                border = BorderStroke(1.dp, colors.cardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.update_notes_title),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.indigo
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = u.release.notes,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.mutedText
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = { onDownloadAndInstall(u.release) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
                             Text(stringResource(R.string.update_install))
+                        }
+                        if (!permHealth.canInstallPackages) {
+                            Spacer(Modifier.height(4.dp))
+                            TextButton(onClick = onOpenInstallPermission) {
+                                Text(
+                                    text = "${stringResource(R.string.perm_install_title)} (${stringResource(R.string.perm_grant_short)})",
+                                    color = colors.indigo,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
                         }
                     }
                 }
@@ -433,10 +676,7 @@ fun SettingsScreen(
 
     if (showCityPicker) {
         var query by remember { mutableStateOf("") }
-        val filtered = remember(query) {
-            if (query.isBlank()) TurkeyCities.all
-            else TurkeyCities.all.filter { it.name.contains(query.trim(), ignoreCase = true) }
-        }
+        val filtered = remember(query) { TurkeyCities.search(query) }
         AlertDialog(
             onDismissRequest = { showCityPicker = false },
             title = { Text(stringResource(R.string.pref_city)) },
@@ -445,6 +685,7 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = query,
                         onValueChange = { query = it },
+                        placeholder = { Text(stringResource(R.string.search_city_hint)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -501,6 +742,11 @@ fun SettingsScreen(
     }
 }
 
+private fun formatMb(bytes: Long): String {
+    val mb = bytes.coerceAtLeast(0L) / (1024.0 * 1024.0)
+    return String.format(Locale("tr", "TR"), "%.1f MB", mb)
+}
+
 @Composable
 private fun SettingsCard(
     title: String,
@@ -536,6 +782,8 @@ private fun ToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onCheckedChange(!checked) }
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically

@@ -7,8 +7,15 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.View
+import android.widget.RemoteViews
+import androidx.annotation.LayoutRes
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -18,23 +25,32 @@ import com.lyldz.fasila.core.FastingProtocol
 import com.lyldz.fasila.core.MetabolicPhase
 import com.lyldz.fasila.core.SessionKind
 import com.lyldz.fasila.core.SolarCalculator
+import com.lyldz.fasila.data.AlertSoundMode
 import com.lyldz.fasila.data.FasilaSettings
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.ui.Format
 import java.time.ZoneId
+import kotlin.math.roundToInt
 
 object Notifier {
 
     const val CHANNEL_ONGOING = "fasila_ongoing"
-    const val CHANNEL_ALERT = "fasila_transition_alert"
+    const val CHANNEL_ALERT_SOUND = "fasila_alert_sound"
+    const val CHANNEL_ALERT_VIBRATE = "fasila_alert_vibrate"
+    const val CHANNEL_ALERT_SILENT = "fasila_alert_silent"
     const val CHANNEL_PHASE = "fasila_phases"
+    private const val LEGACY_CHANNEL_ALERT = "fasila_transition_alert"
 
     const val ID_ONGOING = 1001
     const val ID_TRANSITION_ALERT = 1002
     const val ID_PHASE = 1003
 
+    @Volatile
+    private var cachedLogoBitmap: Bitmap? = null
+
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_ALERT) }
 
         val ongoing = NotificationChannel(
             CHANNEL_ONGOING,
@@ -46,12 +62,33 @@ object Notifier {
             setSound(null, null)
         }
 
-        val alert = NotificationChannel(
-            CHANNEL_ALERT,
-            context.getString(R.string.chan_alert_name),
+        val alertSound = NotificationChannel(
+            CHANNEL_ALERT_SOUND,
+            context.getString(R.string.chan_alert_sound_name),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             enableVibration(true)
+            setShowBadge(true)
+        }
+
+        val alertVibrate = NotificationChannel(
+            CHANNEL_ALERT_VIBRATE,
+            context.getString(R.string.chan_alert_vibrate_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            setSound(null, null)
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 220L, 140L, 220L)
+            setShowBadge(true)
+        }
+
+        val alertSilent = NotificationChannel(
+            CHANNEL_ALERT_SILENT,
+            context.getString(R.string.chan_alert_silent_name),
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            setSound(null, null)
+            enableVibration(false)
             setShowBadge(true)
         }
 
@@ -63,7 +100,46 @@ object Notifier {
             setShowBadge(false)
         }
 
-        nm.createNotificationChannels(listOf(ongoing, alert, phase))
+        nm.createNotificationChannels(listOf(ongoing, alertSound, alertVibrate, alertSilent, phase))
+    }
+
+    fun openAlertSoundChannelSettings(context: Context) {
+        ensureChannels(context)
+        val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL_ALERT_SOUND)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    private fun channelIdForAlert(mode: AlertSoundMode): String = when (mode) {
+        AlertSoundMode.SOUND_VIBRATE -> CHANNEL_ALERT_SOUND
+        AlertSoundMode.VIBRATE_ONLY -> CHANNEL_ALERT_VIBRATE
+        AlertSoundMode.SILENT_VISUAL -> CHANNEL_ALERT_SILENT
+    }
+
+    private fun getLogoLargeIcon(context: Context): Bitmap? {
+        cachedLogoBitmap?.let { return it }
+        return runCatching {
+            val size = 128
+            val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF0B0E1A.toInt()
+                style = Paint.Style.FILL
+            }
+            val r = size / 2f
+            canvas.drawCircle(r, r, r, bgPaint)
+            val drawable = ContextCompat.getDrawable(context, R.drawable.ic_wordmark)
+            if (drawable != null) {
+                val pad = 18
+                drawable.setBounds(pad, pad, size - pad, size - pad)
+                drawable.draw(canvas)
+            }
+            cachedLogoBitmap = bmp
+            bmp
+        }.getOrNull()
     }
 
     fun updateOngoingNotification(
@@ -87,67 +163,135 @@ object Notifier {
 
         val zone = ZoneId.systemDefault()
         val proto = FastingProtocol.fromId(active.protocolId)
+        val isFasting = active.phaseType == SessionKind.FASTING.name
         val targetMs = active.startEpochMs + active.targetMinutes * 60_000L
-        val openAppPi = PendingIntent.getActivity(
-            context,
-            10,
-            Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val elapsedMs = (nowMs - active.startEpochMs).coerceAtLeast(0L)
+        val remainingMs = (targetMs - nowMs).coerceAtLeast(0L)
+        val overtimeMs = (nowMs - targetMs).coerceAtLeast(0L)
+        val isTargetReached = nowMs >= targetMs
+        val targetTotalMs = active.targetMinutes.coerceAtLeast(1) * 60_000L
+        val progressInt = ((elapsedMs.toDouble() / targetTotalMs.toDouble()) * 1000.0)
+            .roundToInt()
+            .coerceIn(0, 1000)
+
+        val elapsedRealtime = SystemClock.elapsedRealtime()
+        val useCountdown = (!isFasting) || settings.ongoingCountdownMode
+        val chronoBase: Long
+        val chronoCountDown: Boolean
+        val chronoFormat: String?
+        if (!useCountdown) {
+            chronoBase = elapsedRealtime - elapsedMs
+            chronoCountDown = false
+            chronoFormat = null
+        } else if (!isTargetReached) {
+            chronoBase = elapsedRealtime + remainingMs
+            chronoCountDown = true
+            chronoFormat = null
+        } else {
+            chronoBase = elapsedRealtime - overtimeMs
+            chronoCountDown = false
+            chronoFormat = "+%s"
+        }
+
+        val title: String
+        val subtitle: String
+        if (isFasting) {
+            val phase = MetabolicPhase.atElapsedMs(elapsedMs)
+            title = context.getString(R.string.notif_ongoing_fast_title, proto.title, phase.title)
+            subtitle = if (isTargetReached) {
+                context.getString(
+                    R.string.notif_ongoing_overtime_body,
+                    Format.compactHmFromMs(overtimeMs)
+                )
+            } else {
+                context.getString(
+                    R.string.notif_ongoing_fast_body,
+                    Format.compactHmFromMs(remainingMs),
+                    Format.timeOnly(active.startEpochMs, zone)
+                )
+            }
+        } else {
+            title = context.getString(R.string.notif_ongoing_eat_title, proto.title)
+            subtitle = if (isTargetReached) {
+                context.getString(
+                    R.string.notif_ongoing_eat_overtime,
+                    Format.compactHmFromMs(overtimeMs)
+                )
+            } else {
+                context.getString(
+                    R.string.notif_ongoing_eat_body,
+                    Format.compactHmFromMs(remainingMs),
+                    Format.timeOnly(targetMs, zone)
+                )
+            }
+        }
+        val meta = context.getString(
+            R.string.notif_ongoing_meta,
+            Format.timeOnly(active.startEpochMs, zone),
+            Format.timeOnly(targetMs, zone)
         )
+
+        val collapsed = buildOngoingRemoteViews(
+            context = context,
+            layoutId = R.layout.notif_ongoing_collapsed,
+            title = title,
+            subtitle = subtitle,
+            meta = null,
+            isFasting = isFasting,
+            progressInt = progressInt,
+            chronoBase = chronoBase,
+            chronoFormat = chronoFormat,
+            chronoCountDown = chronoCountDown
+        )
+        val expanded = buildOngoingRemoteViews(
+            context = context,
+            layoutId = R.layout.notif_ongoing_expanded,
+            title = title,
+            subtitle = subtitle,
+            meta = meta,
+            isFasting = isFasting,
+            progressInt = progressInt,
+            chronoBase = chronoBase,
+            chronoFormat = chronoFormat,
+            chronoCountDown = chronoCountDown
+        )
+
+        val openAppPi = openAppPendingIntent(context, 10)
+        val accentRes = if (isFasting) R.color.notif_copper else R.color.notif_indigo
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ONGOING)
             .setSmallIcon(R.drawable.ic_stat_fasila)
+            .setLargeIcon(getLogoLargeIcon(context))
+            .setColor(ContextCompat.getColor(context, accentRes))
+            .setContentTitle(title)
+            .setContentText(subtitle)
+            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(collapsed)
+            .setCustomBigContentView(expanded)
             .setContentIntent(openAppPi)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
 
-        if (active.phaseType == SessionKind.FASTING.name) {
-            val elapsedMs = (nowMs - active.startEpochMs).coerceAtLeast(0L)
-            val phase = MetabolicPhase.atElapsedMs(elapsedMs)
-            val title = context.getString(R.string.notif_ongoing_fast_title, proto.title, phase.title)
-            val body = if (nowMs >= targetMs) {
-                context.getString(
-                    R.string.notif_ongoing_overtime_body,
-                    Format.compactHmFromMs(nowMs - targetMs)
-                )
-            } else {
-                context.getString(
-                    R.string.notif_ongoing_fast_body,
-                    Format.compactHmFromMs(targetMs - nowMs),
-                    Format.timeOnly(active.startEpochMs, zone)
-                )
+        if (proto.isCircadian) {
+            if (isFasting) {
+                val endPi = actionBroadcastPi(context, 11, NotificationActionReceiver.ACTION_END_FAST)
+                builder.addAction(0, context.getString(R.string.action_end_fast_early), endPi)
             }
-            val endPi = actionBroadcastPi(context, 11, NotificationActionReceiver.ACTION_END_FAST)
-            val extPi = actionBroadcastPi(context, 12, NotificationActionReceiver.ACTION_EXTEND_30M)
-            builder
-                .setContentTitle(title)
-                .setContentText(body)
-                .setWhen(active.startEpochMs)
-                .setUsesChronometer(true)
-                .addAction(0, context.getString(R.string.action_end_fast), endPi)
-                .addAction(0, context.getString(R.string.action_extend_30), extPi)
         } else {
-            val remainingMs = (targetMs - nowMs).coerceAtLeast(0L)
-            val title = context.getString(R.string.notif_ongoing_eat_title, proto.title)
-            val body = context.getString(
-                R.string.notif_ongoing_eat_body,
-                Format.compactHmFromMs(remainingMs),
-                Format.timeOnly(targetMs, zone)
-            )
-            val startPi = actionBroadcastPi(context, 13, NotificationActionReceiver.ACTION_START_FAST)
-            val extPi = actionBroadcastPi(context, 14, NotificationActionReceiver.ACTION_EXTEND_30M)
-            builder
-                .setContentTitle(title)
-                .setContentText(body)
-                .setWhen(targetMs)
-                .setUsesChronometer(targetMs > nowMs)
-                .setChronometerCountDown(targetMs > nowMs)
-                .addAction(0, context.getString(R.string.action_start_fast), startPi)
-                .addAction(0, context.getString(R.string.action_extend_30), extPi)
+            val extendLabel = context.getString(R.string.action_extend_dynamic, settings.snoozeMinutes)
+            if (isFasting) {
+                val endPi = actionBroadcastPi(context, 11, NotificationActionReceiver.ACTION_END_FAST)
+                val extPi = actionBroadcastPi(context, 12, NotificationActionReceiver.ACTION_EXTEND_30M)
+                builder.addAction(0, context.getString(R.string.action_end_fast), endPi)
+                builder.addAction(0, extendLabel, extPi)
+            } else {
+                val startPi = actionBroadcastPi(context, 13, NotificationActionReceiver.ACTION_START_FAST)
+                val extPi = actionBroadcastPi(context, 14, NotificationActionReceiver.ACTION_EXTEND_30M)
+                builder.addAction(0, context.getString(R.string.action_start_fast), startPi)
+                builder.addAction(0, extendLabel, extPi)
+            }
         }
 
         try {
@@ -155,6 +299,35 @@ object Notifier {
         } catch (_: SecurityException) {
             // İzin runtime'da kaldırıldıysa sessizce yoksay
         }
+    }
+
+    private fun buildOngoingRemoteViews(
+        context: Context,
+        @LayoutRes layoutId: Int,
+        title: String,
+        subtitle: String,
+        meta: String?,
+        isFasting: Boolean,
+        progressInt: Int,
+        chronoBase: Long,
+        chronoFormat: String?,
+        chronoCountDown: Boolean
+    ): RemoteViews = RemoteViews(context.packageName, layoutId).apply {
+        setTextViewText(R.id.notif_title, title)
+        setTextViewText(R.id.notif_subtitle, subtitle)
+        if (meta != null) {
+            setTextViewText(R.id.notif_meta, meta)
+        }
+        setChronometer(R.id.notif_chronometer, chronoBase, chronoFormat, true)
+        setChronometerCountDown(R.id.notif_chronometer, chronoCountDown)
+        setViewVisibility(R.id.notif_progress_copper, if (isFasting) View.VISIBLE else View.GONE)
+        setViewVisibility(R.id.notif_progress_indigo, if (isFasting) View.GONE else View.VISIBLE)
+        setProgressBar(
+            if (isFasting) R.id.notif_progress_copper else R.id.notif_progress_indigo,
+            1000,
+            progressInt,
+            false
+        )
     }
 
     fun showTransitionAlert(
@@ -189,6 +362,14 @@ object Notifier {
             putExtra(TransitionAlertActivity.EXTRA_START_MS, startMs)
             putExtra(TransitionAlertActivity.EXTRA_TARGET_MS, targetMs)
             putExtra(TransitionAlertActivity.EXTRA_CITY, cityName)
+            putExtra(TransitionAlertActivity.EXTRA_LATITUDE, settings.latitude)
+            putExtra(TransitionAlertActivity.EXTRA_LONGITUDE, settings.longitude)
+            putExtra(TransitionAlertActivity.EXTRA_SUNRISE_OFFSET_MIN, settings.sunriseOffsetMin)
+            putExtra(TransitionAlertActivity.EXTRA_SUNSET_OFFSET_MIN, settings.sunsetOffsetMin)
+            putExtra(TransitionAlertActivity.EXTRA_AUTO_EATING, settings.autoEatingWindow)
+            putExtra(TransitionAlertActivity.EXTRA_SNOOZE_MIN, settings.snoozeMinutes)
+            putExtra(TransitionAlertActivity.EXTRA_KEEP_SCREEN_SEC, settings.fullScreenKeepScreenSec)
+            putExtra(TransitionAlertActivity.EXTRA_AUTO_CLOSE_MIN, settings.fullScreenAutoCloseMin)
             putExtra(TransitionAlertActivity.EXTRA_IS_TEST, isTest)
         }
         val fullScreenPi = PendingIntent.getActivity(
@@ -198,26 +379,29 @@ object Notifier {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
+        val proto = FastingProtocol.fromId(protocolId)
+        val isCircadianAlert = proto.isCircadian || kind == TransitionKind.CIRCADIAN_SUNSET
         val title = when (kind) {
             TransitionKind.FAST_DONE -> context.getString(R.string.alert_badge_fast_done)
             TransitionKind.EAT_DONE -> context.getString(R.string.alert_badge_eat_done)
             TransitionKind.CIRCADIAN_SUNSET -> context.getString(R.string.alert_badge_circadian)
         }
-        val body = when (kind) {
-            TransitionKind.FAST_DONE -> context.getString(R.string.alert_subtitle_fast_done)
-            TransitionKind.EAT_DONE, TransitionKind.CIRCADIAN_SUNSET ->
-                context.getString(R.string.alert_subtitle_eat_done)
+        val body = when {
+            kind == TransitionKind.CIRCADIAN_SUNSET ->
+                context.getString(R.string.alert_circadian_sunset_sub)
+            isCircadianAlert && kind == TransitionKind.FAST_DONE ->
+                context.getString(R.string.alert_circadian_sunrise_sub)
+            kind == TransitionKind.FAST_DONE ->
+                context.getString(R.string.alert_subtitle_fast_done)
+            else -> context.getString(R.string.alert_subtitle_eat_done)
         }
 
-        val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val isPhoneNormal = audio?.ringerMode == AudioManager.RINGER_MODE_NORMAL
-        val nmSys = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        val inDnd = (nmSys?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL) !=
-            NotificationManager.INTERRUPTION_FILTER_ALL
-        val silent = !settings.allowSoundInDnd && (!isPhoneNormal || inDnd)
-
-        val builder = NotificationCompat.Builder(context, CHANNEL_ALERT)
+        val channelId = channelIdForAlert(settings.alertSoundMode)
+        val accentRes = if (kind == TransitionKind.FAST_DONE) R.color.notif_copper else R.color.notif_indigo
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_stat_fasila)
+            .setLargeIcon(getLogoLargeIcon(context))
+            .setColor(ContextCompat.getColor(context, accentRes))
             .setContentTitle(if (isTest) "${context.getString(R.string.notif_test_title)} · $title" else title)
             .setContentText(body)
             .setContentIntent(fullScreenPi)
@@ -225,22 +409,26 @@ object Notifier {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
-            .setSilent(silent)
 
         if (fullScreenEnabled || isTest) {
             builder.setFullScreenIntent(fullScreenPi, true)
         }
 
-        if (kind == TransitionKind.FAST_DONE) {
+        if (isCircadianAlert) {
+            val openAppPi = openAppPendingIntent(context, 25)
+            val restPi = actionBroadcastPi(context, 26, NotificationActionReceiver.ACTION_MARK_REST_TODAY)
+            builder.addAction(0, context.getString(R.string.action_open_app), openAppPi)
+            builder.addAction(0, context.getString(R.string.action_mark_rest_today), restPi)
+        } else if (kind == TransitionKind.FAST_DONE) {
             val endPi = actionBroadcastPi(context, 21, NotificationActionReceiver.ACTION_END_FAST)
             val extPi = actionBroadcastPi(context, 22, NotificationActionReceiver.ACTION_EXTEND_30M)
             builder.addAction(0, context.getString(R.string.action_end_fast), endPi)
-            builder.addAction(0, context.getString(R.string.action_extend_30), extPi)
+            builder.addAction(0, context.getString(R.string.action_extend_dynamic, settings.snoozeMinutes), extPi)
         } else {
             val startPi = actionBroadcastPi(context, 23, NotificationActionReceiver.ACTION_START_FAST)
             val extPi = actionBroadcastPi(context, 24, NotificationActionReceiver.ACTION_EXTEND_30M)
             builder.addAction(0, context.getString(R.string.action_start_fast), startPi)
-            builder.addAction(0, context.getString(R.string.action_delay_30), extPi)
+            builder.addAction(0, context.getString(R.string.action_delay_dynamic, settings.snoozeMinutes), extPi)
         }
 
         try {
@@ -262,14 +450,11 @@ object Notifier {
         ) {
             return
         }
-        val pi = PendingIntent.getActivity(
-            context,
-            30,
-            Intent(context, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
+        val pi = openAppPendingIntent(context, 30)
         val notif = NotificationCompat.Builder(context, CHANNEL_PHASE)
             .setSmallIcon(R.drawable.ic_stat_fasila)
+            .setLargeIcon(getLogoLargeIcon(context))
+            .setColor(ContextCompat.getColor(context, R.color.notif_indigo))
             .setContentTitle(context.getString(R.string.notif_phase_title, phase.title))
             .setContentText(phase.summary)
             .setContentIntent(pi)
@@ -286,29 +471,57 @@ object Notifier {
 
     fun sendTestFullScreenAlert(context: Context, settings: FasilaSettings) {
         val now = System.currentTimeMillis()
-        val sched = SolarCalculator.scheduleAt(
-            nowEpochMs = now,
-            latitude = settings.latitude,
-            longitude = settings.longitude,
-            zoneId = ZoneId.systemDefault(),
-            sunsetOffsetMin = settings.sunsetOffsetMin,
-            sunriseOffsetMin = settings.sunriseOffsetMin
-        )
-        showTransitionAlert(
-            context = context,
-            settings = settings,
-            kind = TransitionKind.CIRCADIAN_SUNSET,
-            protocolId = FastingProtocol.CIRCADIAN.id,
-            startMs = sched.todaySunriseMs,
-            targetMs = sched.todaySunsetMs,
-            cityName = settings.cityName,
-            isTest = true
-        )
+        if (settings.protocol.isCircadian) {
+            val sched = SolarCalculator.scheduleAt(
+                nowEpochMs = now,
+                latitude = settings.latitude,
+                longitude = settings.longitude,
+                zoneId = ZoneId.systemDefault(),
+                sunsetOffsetMin = settings.sunsetOffsetMin,
+                sunriseOffsetMin = settings.sunriseOffsetMin
+            )
+            showTransitionAlert(
+                context = context,
+                settings = settings,
+                kind = TransitionKind.CIRCADIAN_SUNSET,
+                protocolId = FastingProtocol.CIRCADIAN.id,
+                startMs = sched.todaySunriseMs,
+                targetMs = sched.todaySunsetMs,
+                cityName = settings.cityName,
+                isTest = true
+            )
+        } else {
+            val hours = if (settings.protocol == FastingProtocol.CUSTOM) {
+                settings.customFastHours
+            } else {
+                settings.protocol.defaultFastHours
+            }
+            showTransitionAlert(
+                context = context,
+                settings = settings,
+                kind = TransitionKind.FAST_DONE,
+                protocolId = settings.protocolId,
+                startMs = now - hours * 3_600_000L,
+                targetMs = now,
+                cityName = settings.cityName,
+                isTest = true
+            )
+        }
     }
 
     fun cancelTransitionAlert(context: Context) {
         NotificationManagerCompat.from(context).cancel(ID_TRANSITION_ALERT)
     }
+
+    private fun openAppPendingIntent(context: Context, requestCode: Int): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            requestCode,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
 
     private fun actionBroadcastPi(context: Context, requestCode: Int, action: String): PendingIntent {
         val intent = Intent(context, NotificationActionReceiver::class.java).apply {

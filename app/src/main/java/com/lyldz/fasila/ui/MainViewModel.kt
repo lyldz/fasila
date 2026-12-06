@@ -20,16 +20,17 @@ import com.lyldz.fasila.core.FastingStats
 import com.lyldz.fasila.core.SessionKind
 import com.lyldz.fasila.core.SolarCalculator
 import com.lyldz.fasila.core.StatsCalculator
-import com.lyldz.fasila.core.StreakRule
 import com.lyldz.fasila.core.TurkeyCities
+import com.lyldz.fasila.data.EndFastOutcome
 import com.lyldz.fasila.data.FasilaDatabase
 import com.lyldz.fasila.data.FasilaRepository
 import com.lyldz.fasila.data.FasilaSettings
+import com.lyldz.fasila.data.IntegrityCheckException
 import com.lyldz.fasila.data.LocationHelper
 import com.lyldz.fasila.data.ReleaseInfo
+import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.SettingsStore
-import com.lyldz.fasila.data.ThemeMode
 import com.lyldz.fasila.data.Updater
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -54,8 +55,12 @@ sealed interface UpdateUiState {
     data object Checking : UpdateUiState
     data object UpToDate : UpdateUiState
     data class Available(val release: ReleaseInfo) : UpdateUiState
-    data object Downloading : UpdateUiState
-    data object Error : UpdateUiState
+    data class Downloading(
+        val release: ReleaseInfo,
+        val downloadedBytes: Long,
+        val totalBytes: Long
+    ) : UpdateUiState
+    data class Error(@StringRes val messageRes: Int = R.string.update_error) : UpdateUiState
 }
 
 @Immutable
@@ -79,6 +84,8 @@ sealed interface FasilaUiEffect {
     data class ShowMessage(@StringRes val messageRes: Int, val arg: String? = null) : FasilaUiEffect
     data class ExportJsonReady(val json: String) : FasilaUiEffect
     data class LaunchInstall(val intent: Intent) : FasilaUiEffect
+    data class RequestInstallPermission(val intent: Intent) : FasilaUiEffect
+    data class FastEndedUndoable(val outcome: EndFastOutcome) : FasilaUiEffect
 }
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -106,6 +113,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     @Volatile
     private var lastTickerSyncMs: Long = 0L
+
+    @Volatile
+    private var autoCheckAttempted: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -152,7 +162,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val needsRollover = core.active != null &&
                 core.active.protocolId == FastingProtocol.CIRCADIAN.id &&
                 core.nowMs >= core.active.startEpochMs + core.active.targetMinutes * 60_000L
-            val needsInitialStart = core.active == null && !isRestToday
+            val needsInitialStart = core.active == null &&
+                !isRestToday &&
+                core.nowMs >= core.settings.circadianSkippedUntilMs
             if ((needsRollover || needsInitialStart) && core.nowMs - lastTickerSyncMs > 5_000L) {
                 lastTickerSyncMs = core.nowMs
                 viewModelScope.launch {
@@ -233,21 +245,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         selectedMonth.update { it.plusMonths(delta) }
     }
 
-    fun completeOnboarding(protocol: FastingProtocol, cityName: String?) {
+    fun completeOnboarding(
+        protocol: FastingProtocol,
+        customFastHours: Int,
+        customEatHours: Int,
+        cityName: String,
+        latitude: Double,
+        longitude: Double,
+        useGpsLocation: Boolean
+    ) {
         viewModelScope.launch {
             repo.settingsStore.update { cur ->
-                val city = TurkeyCities.findByName(cityName) ?: TurkeyCities.findByName(cur.cityName) ?: TurkeyCities.defaultCity
                 cur.copy(
                     protocolId = protocol.id,
-                    cityName = city.name,
-                    latitude = city.latitude,
-                    longitude = city.longitude,
+                    customFastHours = customFastHours,
+                    customEatHours = customEatHours,
+                    cityName = cityName,
+                    latitude = latitude,
+                    longitude = longitude,
+                    useGpsLocation = useGpsLocation,
                     onboarded = true
                 )
             }
             if (protocol.isCircadian) {
                 repo.syncCircadianState()
-                FasilaApp.refreshCircadianLocationIfPermitted(getApplication(), force = true)
+                if (!useGpsLocation) {
+                    FasilaApp.refreshCircadianLocationIfPermitted(getApplication(), force = true)
+                }
             }
             notifySync()
         }
@@ -260,10 +284,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun endFast(mood: FastingMood?, note: String?) {
+    fun endFast(mood: FastingMood?, note: String?, offerUndo: Boolean = false) {
         viewModelScope.launch {
-            repo.endActiveFast(System.currentTimeMillis(), mood, note, SessionEntity.SOURCE_APP)
+            val outcome = repo.endActiveFastWithOutcome(
+                endEpochMs = System.currentTimeMillis(),
+                mood = mood,
+                note = note,
+                source = SessionEntity.SOURCE_APP
+            )
             notifySync()
+            if (offerUndo && outcome != null) {
+                _effects.send(FasilaUiEffect.FastEndedUndoable(outcome))
+            }
+        }
+    }
+
+    fun undoLastFastEnd(outcome: EndFastOutcome) {
+        viewModelScope.launch {
+            if (repo.undoLastFastEnd(outcome)) {
+                notifySync()
+            }
         }
     }
 
@@ -360,7 +400,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshLocationFromGps() {
+    fun refreshLocationFromGps(onResolved: ((ResolvedLocation) -> Unit)? = null) {
         viewModelScope.launch {
             val resolved = LocationHelper.fetchCurrentLocation(getApplication())
             if (resolved != null) {
@@ -373,6 +413,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 notifySync()
+                onResolved?.invoke(resolved)
                 _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_updated, resolved.displayName))
             } else {
                 _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_failed))
@@ -407,38 +448,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setThemeMode(mode: ThemeMode) {
-        updateSettings { it.copy(themeModeId = mode.id) }
-    }
+    fun maybeAutoCheckUpdates(currentVersion: String) {
+        if (autoCheckAttempted) return
+        autoCheckAttempted = true
+        viewModelScope.launch {
+            val s = repo.settingsStore.current()
+            if (!s.onboarded || !s.autoUpdateCheck) return@launch
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - s.lastUpdateCheckMs < 24L * 3_600_000L) return@launch
 
-    fun setStreakRule(rule: StreakRule) {
-        updateSettings { it.copy(streakRuleId = rule.id) }
+            repo.settingsStore.update { it.copy(lastUpdateCheckMs = nowMs) }
+            val result = Updater.checkLatest(currentVersion)
+            result.onSuccess { rel ->
+                if (rel != null) {
+                    updateState.update { current ->
+                        if (current is UpdateUiState.Downloading) current else UpdateUiState.Available(rel)
+                    }
+                }
+            }
+        }
     }
 
     fun checkForUpdates(currentVersion: String) {
         viewModelScope.launch {
             updateState.update { UpdateUiState.Checking }
             val result = Updater.checkLatest(currentVersion)
+            repo.settingsStore.update { it.copy(lastUpdateCheckMs = System.currentTimeMillis()) }
             updateState.update {
                 result.fold(
-                    onSuccess = { rel -> if (rel == null) UpdateUiState.UpToDate else UpdateUiState.Available(rel) },
-                    onFailure = { UpdateUiState.Error }
+                    onSuccess = { rel ->
+                        if (rel == null) UpdateUiState.UpToDate else UpdateUiState.Available(rel)
+                    },
+                    onFailure = { UpdateUiState.Error(R.string.update_error) }
                 )
             }
         }
     }
 
     fun downloadAndInstall(release: ReleaseInfo) {
+        val app = getApplication<Application>()
+        if (!Updater.canInstallPackages(app)) {
+            viewModelScope.launch {
+                _effects.send(FasilaUiEffect.ShowMessage(R.string.update_need_install_perm))
+                _effects.send(FasilaUiEffect.RequestInstallPermission(Updater.buildInstallPermissionIntent(app)))
+            }
+            return
+        }
         viewModelScope.launch {
-            updateState.update { UpdateUiState.Downloading }
-            val res = Updater.downloadAndInstallIntent(getApplication(), release)
+            updateState.update { UpdateUiState.Downloading(release, 0L, release.apkSizeBytes) }
+            val res = Updater.downloadAndInstallIntent(app, release) { downloaded, total ->
+                updateState.update { UpdateUiState.Downloading(release, downloaded, total) }
+            }
             res.fold(
                 onSuccess = { intent ->
                     updateState.update { UpdateUiState.Available(release) }
                     _effects.send(FasilaUiEffect.LaunchInstall(intent))
                 },
-                onFailure = {
-                    updateState.update { UpdateUiState.Error }
+                onFailure = { err ->
+                    val msgRes = if (err is IntegrityCheckException) {
+                        R.string.update_sha_mismatch
+                    } else {
+                        R.string.update_error
+                    }
+                    updateState.update { UpdateUiState.Error(msgRes) }
                 }
             )
         }

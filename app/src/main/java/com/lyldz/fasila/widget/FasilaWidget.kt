@@ -39,17 +39,20 @@ import com.lyldz.fasila.R
 import com.lyldz.fasila.core.ActiveSessionState
 import com.lyldz.fasila.core.FastingEngine
 import com.lyldz.fasila.core.SessionKind
+import com.lyldz.fasila.core.SolarCalculator
 import com.lyldz.fasila.data.FasilaDatabase
 import com.lyldz.fasila.data.FasilaRepository
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.SettingsStore
 import com.lyldz.fasila.ui.Format
+import java.time.ZoneId
 
 private val WG_BG = ColorProvider(day = Color(0xFFF6F7FB), night = Color(0xFF0B0E1A))
 private val WG_TEXT = ColorProvider(day = Color(0xFF111827), night = Color(0xFFF1F5F9))
 private val WG_MUTED = ColorProvider(day = Color(0xFF64748B), night = Color(0xFF94A3B8))
 private val WG_COPPER = ColorProvider(day = Color(0xFFC2573C), night = Color(0xFFE07A5F))
 private val WG_INDIGO = ColorProvider(day = Color(0xFF4F46E5), night = Color(0xFF818CF8))
+private val WG_INDIGO_SOFT = ColorProvider(day = Color(0xFFEEF0FA), night = Color(0xFF1C2340))
 private val WG_TRACK = ColorProvider(day = Color(0xFFE2E6F0), night = Color(0xFF222945))
 private val WG_ON_ACCENT = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF0B0E1A))
 
@@ -70,11 +73,32 @@ class FasilaWidget : GlanceAppWidget() {
             )
         }
         val snap = FastingEngine.snapshot(activeState, settings.protocol, nowMs)
+        val isCircadian = settings.protocol.isCircadian
+        val nextSolarLabel = if (isCircadian) {
+            val zone = ZoneId.systemDefault()
+            val sched = SolarCalculator.scheduleAt(
+                nowEpochMs = nowMs,
+                latitude = settings.latitude,
+                longitude = settings.longitude,
+                zoneId = zone,
+                sunsetOffsetMin = settings.sunsetOffsetMin,
+                sunriseOffsetMin = settings.sunriseOffsetMin
+            )
+            if (sched.isCurrentlyFastingWindow) {
+                context.getString(R.string.widget_next_sunrise, Format.timeOnly(sched.windowEndMs, zone))
+            } else {
+                context.getString(R.string.widget_next_sunset, Format.timeOnly(sched.windowEndMs, zone))
+            }
+        } else null
+
         provideContent {
             FasilaWidgetContent(
                 context = context,
                 onboarded = settings.onboarded,
                 protocolTitle = settings.protocol.title,
+                isCircadian = isCircadian,
+                cityName = settings.cityName,
+                nextSolarLabel = nextSolarLabel,
                 snap = snap
             )
         }
@@ -95,7 +119,8 @@ class ToggleFastWidgetAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val appCtx = context.applicationContext
         val store = SettingsStore(appCtx)
-        if (!store.current().onboarded) return
+        val settings = store.current()
+        if (!settings.onboarded || settings.protocol.isCircadian) return
         val repo = FasilaRepository(FasilaDatabase.get(appCtx).dao(), store)
         val active = repo.getActiveSession()
         if (active != null && active.phaseType == SessionKind.FASTING.name) {
@@ -112,6 +137,9 @@ private fun FasilaWidgetContent(
     context: Context,
     onboarded: Boolean,
     protocolTitle: String,
+    isCircadian: Boolean,
+    cityName: String,
+    nextSolarLabel: String?,
     snap: com.lyldz.fasila.core.ActiveTimerSnapshot
 ) {
     val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -149,7 +177,7 @@ private fun FasilaWidgetContent(
             "${context.getString(R.string.status_fasting)} · ${snap.currentPhase?.title ?: ""}"
         }
         SessionKind.EATING -> context.getString(R.string.status_eating)
-        null -> context.getString(R.string.status_idle)
+        null -> if (isCircadian) cityName else context.getString(R.string.status_idle)
     }
 
     val mainTime = when (snap.kind) {
@@ -159,15 +187,10 @@ private fun FasilaWidgetContent(
         } else {
             Format.compactHmFromMs(snap.remainingMs)
         }
-        null -> protocolTitle
+        null -> if (isCircadian) (nextSolarLabel ?: protocolTitle) else protocolTitle
     }
 
     val barColor = if (snap.kind == SessionKind.EATING) WG_INDIGO else WG_COPPER
-    val actionLabel = if (snap.kind == SessionKind.FASTING) {
-        context.getString(R.string.action_end_fast)
-    } else {
-        context.getString(R.string.action_start_fast)
-    }
 
     Column(
         modifier = GlanceModifier
@@ -188,15 +211,17 @@ private fun FasilaWidgetContent(
             )
             Spacer(GlanceModifier.defaultWeight())
             Text(
-                text = protocolTitle,
-                style = TextStyle(color = WG_COPPER, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                text = if (isCircadian) cityName else protocolTitle,
+                style = TextStyle(color = WG_COPPER, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                maxLines = 1
             )
         }
 
         Spacer(GlanceModifier.height(6.dp))
         Text(
             text = mainTime,
-            style = TextStyle(color = WG_TEXT, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            style = TextStyle(color = WG_TEXT, fontSize = 22.sp, fontWeight = FontWeight.Bold),
+            maxLines = 1
         )
         Text(
             text = statusText,
@@ -211,21 +236,45 @@ private fun FasilaWidgetContent(
             backgroundColor = WG_TRACK
         )
         Spacer(GlanceModifier.height(10.dp))
-        Text(
-            text = actionLabel,
-            modifier = GlanceModifier
-                .fillMaxWidth()
-                .background(WG_COPPER)
-                .cornerRadius(16.dp)
-                .padding(vertical = 8.dp)
-                .clickable(actionRunCallback<ToggleFastWidgetAction>()),
-            style = TextStyle(
-                color = WG_ON_ACCENT,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            ),
-            maxLines = 1
-        )
+        if (isCircadian) {
+            Text(
+                text = nextSolarLabel ?: protocolTitle,
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(WG_INDIGO_SOFT)
+                    .cornerRadius(16.dp)
+                    .padding(vertical = 8.dp)
+                    .clickable(openAction),
+                style = TextStyle(
+                    color = WG_INDIGO,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                ),
+                maxLines = 1
+            )
+        } else {
+            val actionLabel = if (snap.kind == SessionKind.FASTING) {
+                context.getString(R.string.action_end_fast)
+            } else {
+                context.getString(R.string.action_start_fast)
+            }
+            Text(
+                text = actionLabel,
+                modifier = GlanceModifier
+                    .fillMaxWidth()
+                    .background(WG_COPPER)
+                    .cornerRadius(16.dp)
+                    .padding(vertical = 8.dp)
+                    .clickable(actionRunCallback<ToggleFastWidgetAction>()),
+                style = TextStyle(
+                    color = WG_ON_ACCENT,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                ),
+                maxLines = 1
+            )
+        }
     }
 }

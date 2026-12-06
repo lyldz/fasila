@@ -1,5 +1,6 @@
 package com.lyldz.fasila.core
 
+import java.util.Locale
 import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -98,8 +99,36 @@ object TurkeyCities {
 
     val defaultCity: CityCoord = all.first { it.name == "İstanbul" }
 
-    fun findByName(name: String?): CityCoord? =
-        if (name.isNullOrBlank()) null else all.firstOrNull { it.name.equals(name.trim(), ignoreCase = true) }
+    fun normalizeTr(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input.trim()) {
+            when (ch) {
+                'İ', 'I', 'ı' -> sb.append('i')
+                'Ş', 'ş' -> sb.append('s')
+                'Ğ', 'ğ' -> sb.append('g')
+                'Ü', 'ü' -> sb.append('u')
+                'Ö', 'ö' -> sb.append('o')
+                'Ç', 'ç' -> sb.append('c')
+                '\u0307' -> Unit
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString().lowercase(Locale.ROOT)
+    }
+
+    fun search(query: String): List<CityCoord> {
+        val normalized = normalizeTr(query)
+        if (normalized.isEmpty()) return all
+        return all.filter { normalizeTr(it.name).contains(normalized) }
+    }
+
+    fun findByName(name: String?): CityCoord? {
+        if (name.isNullOrBlank()) return null
+        val trimmed = name.trim()
+        all.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.let { return it }
+        val normalized = normalizeTr(trimmed)
+        return all.firstOrNull { normalizeTr(it.name) == normalized }
+    }
 
     fun nearest(latitude: Double, longitude: Double): CityCoord {
         val cosLat = cos(Math.toRadians(latitude))

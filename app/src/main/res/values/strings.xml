@@ -23,18 +23,24 @@
     <string name="action_start_fast_early">Oruca Erken Başla</string>
     <string name="action_stop_eating">Pencereyi Kapat</string>
     <string name="action_edit_start">Başlangıç saatini düzelt</string>
-    <string name="action_extend_30">+30 dk Uzat</string>
-    <string name="action_delay_30">+30 dk Ertele</string>
+    <string name="action_extend_dynamic">+%1$d dk Uzat</string>
+    <string name="action_delay_dynamic">+%1$d dk Ertele</string>
     <string name="action_mark_rest_today">Bugünü Mola Günü Yap</string>
     <string name="action_unmark_rest_today">Mola Gününü Kaldır</string>
     <string name="action_end_fast_early">Orucu Erken Bitir</string>
-    <string name="circadian_auto_badge">Konuma göre otomatik · %1$s (%2$s – %3$s)</string>
+    <string name="action_undo">Geri Al</string>
+    <string name="action_open_app">Uygulamayı Aç</string>
+    <string name="action_ok_close">Tamam / Kapat</string>
+    <string name="action_select_city">Şehir Seç</string>
+    <string name="action_find_gps">GPS ile Konum Bul</string>
+
+    <string name="circadian_footer_single">%1$s · Gün Doğumu %2$s · Gün Batımı %3$s</string>
+    <string name="circadian_skipped_hint">Gece orucu erken tamamlandı · Yeni döngü gün batımında</string>
 
     <string name="label_start">Başlangıç: %1$s</string>
     <string name="label_target">Hedef: %1$s</string>
     <string name="label_remaining">Kalan: %1$s</string>
     <string name="label_overtime">Hedef üstü: +%1$s</string>
-    <string name="label_circadian_sun">Gün Doğumu %1$s · Gün Batımı %2$s</string>
     <string name="label_idle_hint_std">Seçili protokol: %1$s (%2$d saat oruç)</string>
     <string name="label_idle_hint_circadian">%1$s · Gün Batımı %2$s → Gün Doğumu %3$s</string>
     <string name="label_rest_day_hint">Bugün dinlenme günü olarak işaretli; seriniz korunur.</string>
@@ -49,6 +55,7 @@
     <string name="protocol_custom_eat_label">Yeme Penceresi (%1$d saat)</string>
     <string name="action_save">Kaydet</string>
     <string name="action_cancel">İptal</string>
+    <string name="action_back">Geri</string>
     <string name="action_close">Kapat</string>
     <string name="action_delete">Sil</string>
     <string name="action_skip">Atla</string>
@@ -90,12 +97,16 @@
     <string name="history_day_remove_rest">Mola Gününü Kaldır</string>
     <string name="history_date_offset_label">Gün (%1$s)</string>
     <string name="history_duration_hours">Süre (%1$d saat)</string>
+    <string name="history_end_time_label">Bitiş saati: %1$s</string>
+    <string name="history_protocol_label">Protokol</string>
+    <string name="history_future_clamped">Bugün için gelecek saatler şu ana sabitlenir.</string>
     <string name="legend_completed">Tamamlandı</string>
     <string name="legend_partial">Kısmi</string>
     <string name="legend_rest">Mola</string>
 
     <!-- Ayarlar -->
     <string name="settings_title">Ayarlar</string>
+    <string name="sec_permissions">İzin ve Pil Sağlığı</string>
     <string name="sec_protocol">Protokol ve Döngü</string>
     <string name="sec_circadian">Sirkadiyen Konum ve Ofset</string>
     <string name="sec_notifications">Tam Ekran ve Bildirimler</string>
@@ -105,9 +116,10 @@
 
     <string name="pref_auto_eating">Otomatik yeme penceresi döngüsü</string>
     <string name="pref_auto_eating_sub">Oruç bittiğinde yeme penceresi sayacını başlatır</string>
-    <string name="pref_city">Şehir (Çevrimdışı Güneş Hesabı)</string>
+    <string name="pref_city">Konum / Şehir (Çevrimdışı Güneş Hesabı)</string>
+    <string name="search_city_hint">Şehir ara (ör. istanbul, corum)…</string>
     <string name="pref_use_gps">Konumu GPS ile Güncelle</string>
-    <string name="pref_use_gps_sub">İnternetsiz sistem konumuyla koordinat alır</string>
+    <string name="pref_use_gps_sub">İl ve ilçe bazlı hassas güneş hesabı için konum alır</string>
     <string name="pref_sunset_offset">Gün batımı kaydırma: %1$s dk</string>
     <string name="pref_sunrise_offset">Gün doğumu kaydırma: %1$s dk</string>
 
@@ -115,20 +127,40 @@
     <string name="pref_fs_fast_end_sub">Hedef dolunca kilit ekranı üstünde geçiş ekranı açar</string>
     <string name="pref_fs_eat_end">Yeme penceresi bitişinde tam ekran uyarı</string>
     <string name="pref_fs_eat_end_sub">Yeme aralığı veya gün batımı gelince tam ekran uyarır</string>
-    <string name="pref_allow_sound_dnd">Sessiz modda da ses çal</string>
-    <string name="pref_allow_sound_dnd_sub">Kapalıyken telefon sessiz/DND moduna saygı duyar</string>
+    <string name="pref_alert_sound_mode">Geçiş uyarı modu</string>
+    <string name="pref_system_sound">Sistem bildirim sesini değiştir</string>
     <string name="pref_ongoing_notif">Sabit canlı sayaç bildirimi</string>
-    <string name="pref_ongoing_notif_sub">Durum çubuğunda İkon 2 ile canlı süre gösterir</string>
+    <string name="pref_ongoing_notif_sub">Durum çubuğu ve kilit ekranında canlı süre gösterir</string>
+    <string name="pref_ongoing_countdown">Bildirimde hedefe geri sayım göster</string>
+    <string name="pref_ongoing_countdown_sub">Açıkken oruç bildiriminde geçen süre yerine kalan süre sayar</string>
     <string name="pref_phase_notifs">Metabolik evre bildirimleri</string>
     <string name="pref_phase_notifs_sub">Yağ yakımı, ketozis ve otofaji geçişlerinde sessiz bildirim</string>
     <string name="pref_exact_alarm">Hassas alarm zamanlaması</string>
     <string name="pref_exact_alarm_sub">Doze modunda tam saatinde uyarı verir</string>
+    <string name="pref_snooze_duration">Erteleme / uzatma süresi</string>
+    <string name="pref_advanced_alert">Gelişmiş tam ekran süreleri</string>
+    <string name="pref_keep_screen_sec">Ekran ışığı açık kalma: %1$d sn</string>
+    <string name="pref_auto_close_min">Otomatik kapanma: %1$d dk</string>
     <string name="pref_test_fullscreen">Test Tam Ekran Bildirimi Gönder</string>
-    <string name="perm_fullscreen_grant">Tam Ekran Bildirim İzni Ver</string>
-    <string name="perm_exact_grant">Hassas Alarm İzni Ver</string>
+
+    <!-- İzin & Pil Merkezi -->
+    <string name="perm_all_ready">Tüm izinler ve pil ayarları hazır</string>
+    <string name="perm_missing_count">%1$d izin veya pil ayarı eksik</string>
+    <string name="perm_ready_badge">Hazır</string>
+    <string name="perm_grant_short">İzin Ver</string>
+    <string name="perm_notif_title">Bildirim İzni</string>
+    <string name="perm_notif_desc">Canlı sayaç ve geçiş uyarıları için</string>
+    <string name="perm_fullscreen_title">Tam Ekran Uyarı</string>
+    <string name="perm_fullscreen_desc">Kilit ekranı üstünde geçiş ekranı için</string>
+    <string name="perm_exact_title">Hassas Alarm</string>
+    <string name="perm_exact_desc">Doze modunda tam saatinde uyarı için</string>
+    <string name="perm_battery_title">Pil Optimizasyonu Muafiyeti</string>
+    <string name="perm_battery_desc">Arka planda sayaç ve alarmların kesilmemesi için</string>
+    <string name="perm_location_title">Hassas Konum (GPS)</string>
+    <string name="perm_location_desc">İl ve ilçe bazlı tam güneş saatleri için</string>
+    <string name="perm_install_title">Uygulama Kurulum İzni</string>
+    <string name="perm_install_desc">Uygulama içi güncelleme paketini kurmak için</string>
     <string name="perm_notif_grant">Bildirim İzni Ver</string>
-    <string name="perm_granted">İzin verildi</string>
-    <string name="perm_missing">İzin gerekiyor</string>
 
     <string name="pref_theme">Tema</string>
     <string name="theme_system">Sistem</string>
@@ -148,12 +180,19 @@
     <string name="reset_confirm_body">Tüm uygulama ayarları varsayılana döner; oruç geçmişiniz ve mola günleriniz silinmez.</string>
 
     <string name="pref_version">Sürüm %1$s</string>
+    <string name="pref_auto_update">Açılışta güncellemeleri sessizce denetle</string>
+    <string name="pref_auto_update_sub">Günde en fazla bir kez yeni sürüm kontrolü yapar</string>
     <string name="pref_check_update">Güncellemeleri Denetle</string>
     <string name="update_checking">Denetleniyor…</string>
     <string name="update_up_to_date">Uygulama güncel.</string>
     <string name="update_available">Yeni sürüm hazır: %1$s</string>
     <string name="update_install">İndir ve Kur</string>
     <string name="update_error">Güncelleme denetlenemedi.</string>
+    <string name="update_sha_mismatch">İndirilen dosya bütünlük doğrulamasından geçemedi.</string>
+    <string name="update_need_install_perm">Kurulum için bilinmeyen kaynak izni gerekli; izin ekranı açılıyor.</string>
+    <string name="update_downloading_progress">İndiriliyor… %1$s (%2$s / %3$s)</string>
+    <string name="update_downloading_indeterminate">İndiriliyor… (%1$s)</string>
+    <string name="update_notes_title">Yenilikler</string>
     <string name="medical_disclaimer">Fasıla tıbbi tanı veya tedavi aracı değildir. Kronik rahatsızlığınız, gebeliğiniz veya düzenli ilacınız varsa aralıklı oruç öncesi hekiminize danışın.</string>
 
     <!-- Tam Ekran Geçiş Bildirimi (Senaryo 2 Düzeni) -->
@@ -166,30 +205,41 @@
     <string name="alert_action_close_continue">Kapat (Oruç Devam Etsin)</string>
     <string name="alert_subtitle_fast_done">Bitirmezseniz sayaç artı (+) süre olarak saymaya devam eder.</string>
     <string name="alert_subtitle_eat_done">Ertesi pencereye kadar yalnızca su ve şekersiz sade içecekler.</string>
+    <string name="alert_circadian_sunset_sub">Gün batımı geldi; gece orucunuz otomatik başladı.</string>
+    <string name="alert_circadian_sunrise_sub">Gece orucunuz tamamlandı; gündüz yeme penceresi otomatik başladı.</string>
     <string name="alert_circadian_window">Gece Fasılası: %1$s → %2$s (%3$s)</string>
 
-    <!-- Bildirimler -->
+    <!-- Bildirimler & Widget -->
     <string name="chan_ongoing_name">Canlı Oruç Sayacı</string>
-    <string name="chan_alert_name">Tam Ekran Geçiş Uyarıları</string>
+    <string name="chan_alert_sound_name">Geçiş Uyarıları (Sesli)</string>
+    <string name="chan_alert_vibrate_name">Geçiş Uyarıları (Yalnızca Titreşim)</string>
+    <string name="chan_alert_silent_name">Geçiş Uyarıları (Sessiz Görsel)</string>
     <string name="chan_phase_name">Metabolik Evre Bildirimleri</string>
     <string name="notif_ongoing_fast_title">Oruç · %1$s (%2$s)</string>
     <string name="notif_ongoing_fast_body">Hedefe kalan %1$s · Başlangıç %2$s</string>
     <string name="notif_ongoing_overtime_body">Hedef tamamlandı (+%1$s) · İstediğiniz an bitirin</string>
     <string name="notif_ongoing_eat_title">Yeme Penceresi · %1$s</string>
     <string name="notif_ongoing_eat_body">Kalan %1$s · Sıradaki oruç %2$s</string>
+    <string name="notif_ongoing_eat_overtime">Yeme penceresi doldu (+%1$s)</string>
+    <string name="notif_ongoing_meta">Başlangıç %1$s · Hedef %2$s</string>
     <string name="notif_phase_title">Yeni Evre: %1$s</string>
     <string name="notif_test_title">Test Tam Ekran Uyarısı</string>
+    <string name="widget_next_sunset">Gün Batımı %1$s</string>
+    <string name="widget_next_sunrise">Gün Doğumu %1$s</string>
 
     <!-- Onboarding -->
     <string name="onb_welcome_title">Sade ve dingin oruç ritmi</string>
     <string name="onb_welcome_body">Abonelik, reklam, kalori baskısı veya veri takibi yok. Yalnızca bilinçli oruç ve yeme pencereleriniz.</string>
     <string name="onb_protocol_title">İlk Protokolünüzü Seçin</string>
-    <string name="onb_perm_title">Vaktinde Uyarılar</string>
-    <string name="onb_perm_body">Zaman geçişlerinde tam ekran uyarılar ve kilit ekranında canlı sayaç için gerekli izinleri verebilirsiniz.</string>
+    <string name="onb_city_card_title">Sirkadiyen Konum</string>
+    <string name="onb_perm_title">İzin ve Pil Sağlığı</string>
+    <string name="onb_perm_body">Vaktinde geçiş uyarıları ve kesintisiz canlı sayaç için önerilen izinleri verebilirsiniz.</string>
+    <string name="onb_perm_skip_note">İzinler isteğe bağlıdır; dilediğiniz zaman Ayarlar\'dan yönetebilirsiniz.</string>
     <string name="onb_next">Devam</string>
     <string name="onb_start">Fasıla\'ya Başla</string>
 
     <!-- Geri Bildirim Mesajları -->
+    <string name="msg_fast_saved_undo">Oruç kaydedildi</string>
     <string name="msg_backup_exported">Yedek dışa aktarıldı.</string>
     <string name="msg_backup_imported">Yedek başarıyla geri yüklendi.</string>
     <string name="msg_backup_failed">Yedek dosyası okunamadı veya geçersiz.</string>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="notif_copper">#FFE07A5F</color>
+    <color name="notif_indigo">#FF818CF8</color>
+    <color name="notif_track">#FF222945</color>
+</resources>

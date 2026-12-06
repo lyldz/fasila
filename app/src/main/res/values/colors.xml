@@ -2,4 +2,7 @@
 <resources>
     <color name="ic_launcher_background">#FF0B0E1A</color>
     <color name="alert_bg">#FF0B0E1A</color>
+    <color name="notif_copper">#FFC2573C</color>
+    <color name="notif_indigo">#FF4F46E5</color>
+    <color name="notif_track">#FFDCE1EC</color>
 </resources>

@@ -32,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lyldz.fasila.R
 import com.lyldz.fasila.ui.theme.LocalFasilaColors
+import kotlin.math.cos
+import kotlin.math.sin
 
 enum class MainTab(val labelRes: Int) {
     TIMER(R.string.nav_timer),
@@ -43,6 +45,7 @@ enum class MainTab(val labelRes: Int) {
 fun FasilaBottomBar(
     selectedTab: MainTab,
     onSelect: (MainTab) -> Unit,
+    showSettingsBadge: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colors = LocalFasilaColors.current
@@ -71,7 +74,13 @@ fun FasilaBottomBar(
                         .padding(vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    TabIcon(tab = tab, tint = tint, selected = selected)
+                    TabIcon(
+                        tab = tab,
+                        tint = tint,
+                        selected = selected,
+                        showBadge = tab == MainTab.SETTINGS && showSettingsBadge,
+                        badgeColor = colors.copper
+                    )
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = stringResource(tab.labelRes),
@@ -86,8 +95,14 @@ fun FasilaBottomBar(
 }
 
 @Composable
-private fun TabIcon(tab: MainTab, tint: Color, selected: Boolean) {
-    val strokeW = if (selected) 2.3f else 1.8f
+private fun TabIcon(
+    tab: MainTab,
+    tint: Color,
+    selected: Boolean,
+    showBadge: Boolean,
+    badgeColor: Color
+) {
+    val strokeW = if (selected) 2.2f else 1.75f
     Canvas(modifier = Modifier.size(20.dp)) {
         val sw = strokeW * density
         val w = size.width
@@ -143,33 +158,48 @@ private fun TabIcon(tab: MainTab, tint: Color, selected: Boolean) {
                 )
             }
             MainTab.SETTINGS -> {
-                val r = w * 0.26f
+                val gearSw = (if (selected) 1.75f else 1.45f) * density
+                val center = Offset(w * 0.5f, h * 0.5f)
+                val outerR = w * 0.27f
+                val innerR = w * 0.105f
                 drawCircle(
                     color = tint,
-                    radius = r,
-                    center = Offset(w * 0.5f, h * 0.5f),
-                    style = Stroke(width = sw)
+                    radius = outerR,
+                    center = center,
+                    style = Stroke(width = gearSw)
                 )
-                val stepAngles = listOf(0.0, 60.0, 120.0, 180.0, 240.0, 300.0)
-                stepAngles.forEach { deg ->
-                    val rad = Math.toRadians(deg)
-                    val inner = r * 1.18f
-                    val outer = r * 1.65f
+                drawCircle(
+                    color = tint,
+                    radius = innerR,
+                    center = center,
+                    style = Stroke(width = gearSw * 0.9f)
+                )
+                val toothInner = outerR * 1.02f
+                val toothOuter = outerR * 1.46f
+                for (i in 0 until 8) {
+                    val rad = Math.toRadians(i * 45.0)
                     drawLine(
                         color = tint,
                         start = Offset(
-                            (w * 0.5f + kotlin.math.cos(rad) * inner).toFloat(),
-                            (h * 0.5f + kotlin.math.sin(rad) * inner).toFloat()
+                            (center.x + cos(rad) * toothInner).toFloat(),
+                            (center.y + sin(rad) * toothInner).toFloat()
                         ),
                         end = Offset(
-                            (w * 0.5f + kotlin.math.cos(rad) * outer).toFloat(),
-                            (h * 0.5f + kotlin.math.sin(rad) * outer).toFloat()
+                            (center.x + cos(rad) * toothOuter).toFloat(),
+                            (center.y + sin(rad) * toothOuter).toFloat()
                         ),
-                        strokeWidth = sw,
-                        cap = StrokeCap.Round
+                        strokeWidth = gearSw * 1.1f,
+                        cap = StrokeCap.Butt
                     )
                 }
             }
+        }
+        if (showBadge) {
+            drawCircle(
+                color = badgeColor,
+                radius = 3.2.dp.toPx(),
+                center = Offset(w * 0.90f, h * 0.12f)
+            )
         }
     }
 }

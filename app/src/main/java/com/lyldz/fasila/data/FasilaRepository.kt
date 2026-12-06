@@ -10,6 +10,11 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
 
+data class EndFastOutcome(
+    val finished: SessionEntity,
+    val autoEatingSessionId: Long?
+)
+
 class FasilaRepository(
     private val dao: FasilaDao,
     val settingsStore: SettingsStore
@@ -29,7 +34,6 @@ class FasilaRepository(
         val settings = settingsStore.current()
         val current = dao.getActiveSession()
         if (current != null) {
-            // Eğer aktif bir yeme penceresi varsa kapatıp oruca geç.
             dao.upsertSession(current.copy(endEpochMs = startEpochMs.coerceAtLeast(current.startEpochMs + 60_000L)))
         }
         val targetMin = FastingEngine.targetMinutesForFast(
@@ -60,7 +64,15 @@ class FasilaRepository(
         note: String? = null,
         source: Int = SessionEntity.SOURCE_APP,
         zoneId: ZoneId = ZoneId.systemDefault()
-    ): SessionEntity? {
+    ): SessionEntity? = endActiveFastWithOutcome(endEpochMs, mood, note, source, zoneId)?.finished
+
+    suspend fun endActiveFastWithOutcome(
+        endEpochMs: Long = System.currentTimeMillis(),
+        mood: FastingMood? = null,
+        note: String? = null,
+        source: Int = SessionEntity.SOURCE_APP,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): EndFastOutcome? {
         val active = dao.getActiveSession() ?: return null
         val safeEnd = endEpochMs.coerceAtLeast(active.startEpochMs + 60_000L)
         if (active.phaseType == SessionKind.EATING.name) {
@@ -68,6 +80,7 @@ class FasilaRepository(
             return null
         }
 
+        val targetEndMs = active.startEpochMs + active.targetMinutes * 60_000L
         val reached = (safeEnd - active.startEpochMs) >= active.targetMinutes * 60_000L
         val cleanNote = note?.trim()?.take(300)?.ifEmpty { null }
         val finished = active.copy(
@@ -78,7 +91,17 @@ class FasilaRepository(
         )
         dao.upsertSession(finished)
 
+        // B-01: Sirkadiyen gece orucu erken bitirilince gün doğumuna kadar yeniden başlamasın
+        // ve gece ortasında hatalı yeme penceresi açılmasın.
+        if (active.protocolId == FastingProtocol.CIRCADIAN.id) {
+            if (safeEnd < targetEndMs) {
+                settingsStore.update { it.copy(circadianSkippedUntilMs = targetEndMs) }
+            }
+            return EndFastOutcome(finished = finished, autoEatingSessionId = null)
+        }
+
         val settings = settingsStore.current()
+        var eatId: Long? = null
         if (settings.autoEatingWindow) {
             val eatTargetMin = FastingEngine.targetMinutesForEating(
                 protocol = settings.protocol,
@@ -89,7 +112,7 @@ class FasilaRepository(
                 zoneId = zoneId,
                 sunsetOffsetMin = settings.sunsetOffsetMin
             )
-            dao.upsertSession(
+            eatId = dao.upsertSession(
                 SessionEntity(
                     startEpochMs = safeEnd,
                     endEpochMs = null,
@@ -101,7 +124,26 @@ class FasilaRepository(
                 )
             )
         }
-        return finished
+        return EndFastOutcome(finished = finished, autoEatingSessionId = eatId)
+    }
+
+    suspend fun undoLastFastEnd(outcome: EndFastOutcome): Boolean {
+        val existing = dao.getSessionById(outcome.finished.id) ?: return false
+        if (outcome.autoEatingSessionId != null) {
+            dao.deleteSession(outcome.autoEatingSessionId)
+        }
+        if (existing.protocolId == FastingProtocol.CIRCADIAN.id) {
+            settingsStore.update { it.copy(circadianSkippedUntilMs = 0L) }
+        }
+        dao.upsertSession(
+            existing.copy(
+                endEpochMs = null,
+                mood = null,
+                note = null,
+                completedTarget = false
+            )
+        )
+        return true
     }
 
     suspend fun stopEatingWindow(endEpochMs: Long = System.currentTimeMillis()) {
@@ -153,7 +195,8 @@ class FasilaRepository(
             cur.copy(
                 protocolId = protocol.id,
                 customFastHours = customFastHours ?: cur.customFastHours,
-                customEatHours = customEatHours ?: cur.customEatHours
+                customEatHours = customEatHours ?: cur.customEatHours,
+                circadianSkippedUntilMs = 0L
             )
         }
         if (protocol.isCircadian) {
@@ -207,8 +250,13 @@ class FasilaRepository(
         nowEpochMs: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault()
     ): Boolean {
-        val settings = settingsStore.current()
+        var settings = settingsStore.current()
         if (!settings.onboarded || !settings.protocol.isCircadian) return false
+
+        if (settings.circadianSkippedUntilMs > 0L && nowEpochMs >= settings.circadianSkippedUntilMs) {
+            settingsStore.update { it.copy(circadianSkippedUntilMs = 0L) }
+            settings = settings.copy(circadianSkippedUntilMs = 0L)
+        }
 
         val sched = SolarCalculator.scheduleAt(
             nowEpochMs = nowEpochMs,
@@ -257,7 +305,9 @@ class FasilaRepository(
         if (active == null) {
             val targetMin = ((sched.windowEndMs - sched.windowStartMs) / 60_000L).toInt().coerceIn(60, 24 * 60)
             if (sched.isCurrentlyFastingWindow) {
-                if (isRestToday) return changed
+                if (isRestToday || nowEpochMs < settings.circadianSkippedUntilMs) {
+                    return changed
+                }
                 dao.upsertSession(
                     SessionEntity(
                         startEpochMs = sched.windowStartMs,
@@ -363,6 +413,7 @@ class FasilaRepository(
                         dao.deleteSession(active.id)
                     }
                 } else {
+                    settingsStore.update { it.copy(circadianSkippedUntilMs = 0L) }
                     syncCircadianState()
                 }
             }

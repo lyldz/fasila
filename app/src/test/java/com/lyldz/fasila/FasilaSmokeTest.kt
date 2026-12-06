@@ -1,5 +1,6 @@
 package com.lyldz.fasila
 
+import android.content.Context
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -8,7 +9,12 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.printToString
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.lyldz.fasila.data.FasilaDatabase
+import com.lyldz.fasila.data.SettingsStore
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,6 +30,17 @@ class FasilaSmokeTest {
 
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @After
+    fun teardown() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        runBlocking {
+            SettingsStore(ctx).resetToDefaults(keepOnboarded = false)
+            val dao = FasilaDatabase.get(ctx).dao()
+            dao.clearSessions()
+            dao.clearRestDays()
+        }
+    }
 
     private fun waitFor(text: String) {
         try {
@@ -49,7 +66,8 @@ class FasilaSmokeTest {
         tap("Devam")
         tap("Fasıla'ya Başla")
 
-        // Ana sayaç ekranı açılır, oruç başlatılır
+        // Ana sayaç ekranı açılır, sürüm etiketi görünür, oruç başlatılır
+        waitFor("v0.3.0")
         waitFor("Orucu Başlat")
         tap("Orucu Başlat")
         waitFor("Orucu Bitir")

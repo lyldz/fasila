@@ -11,6 +11,8 @@ import com.lyldz.fasila.data.FasilaRepository
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.SettingsStore
 import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -33,25 +35,31 @@ class AlarmReceiver : BroadcastReceiver() {
 
                 when (action) {
                     AlertScheduler.ACTION_TRANSITION_ALARM -> {
-                        if (settings.protocol.isCircadian) {
-                            repo.syncCircadianState()
-                        }
-                        val active = dao.getActiveSession()
                         val kind = TransitionKind.fromName(kindRaw)
-                        Notifier.showTransitionAlert(
-                            context = appCtx,
-                            settings = settings,
-                            kind = kind,
-                            protocolId = FastingProtocol.fromId(protoRaw).id,
-                            startMs = startMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
-                            targetMs = targetMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
-                            cityName = city ?: settings.cityName
-                        )
+                        val nowMs = System.currentTimeMillis()
+                        val todayEpoch = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault())
+                            .toLocalDate().toEpochDay()
+                        val isRestToday = dao.getAllRestDays().any { it.epochDay == todayEpoch }
+
                         if (settings.protocol.isCircadian) {
-                            FasilaApp.syncSystemSurfaces(appCtx)
-                        } else {
-                            Notifier.updateOngoingNotification(appCtx, settings, active)
+                            repo.syncCircadianState(nowMs)
                         }
+                        val skipSunsetOnRest = settings.protocol.isCircadian &&
+                            isRestToday &&
+                            kind == TransitionKind.CIRCADIAN_SUNSET
+
+                        if (!skipSunsetOnRest) {
+                            Notifier.showTransitionAlert(
+                                context = appCtx,
+                                settings = settingsStore.current(),
+                                kind = kind,
+                                protocolId = FastingProtocol.fromId(protoRaw).id,
+                                startMs = startMs.takeIf { it > 0L } ?: nowMs,
+                                targetMs = targetMs.takeIf { it > 0L } ?: nowMs,
+                                cityName = city ?: settings.cityName
+                            )
+                        }
+                        FasilaApp.syncSystemSurfaces(appCtx)
                     }
                     AlertScheduler.ACTION_PHASE_ALARM -> {
                         val active = dao.getActiveSession()
@@ -62,6 +70,9 @@ class AlarmReceiver : BroadcastReceiver() {
                             }
                             AlertScheduler.rescheduleAll(appCtx, settings, active)
                         }
+                    }
+                    AlertScheduler.ACTION_LIVE_TICK -> {
+                        FasilaApp.syncSystemSurfaces(appCtx)
                     }
                 }
             } finally {
@@ -89,11 +100,23 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         Notifier.cancelTransitionAlert(appCtx)
                     }
                     ACTION_START_FAST -> {
-                        repo.startFast(System.currentTimeMillis(), SessionEntity.SOURCE_NOTIFICATION)
+                        if (!settings.protocol.isCircadian) {
+                            repo.startFast(System.currentTimeMillis(), SessionEntity.SOURCE_NOTIFICATION)
+                        }
                         Notifier.cancelTransitionAlert(appCtx)
                     }
                     ACTION_EXTEND_30M -> {
-                        repo.extendActiveTarget(settings.snoozeMinutes)
+                        if (!settings.protocol.isCircadian) {
+                            repo.extendActiveTarget(settings.snoozeMinutes)
+                        }
+                        Notifier.cancelTransitionAlert(appCtx)
+                    }
+                    ACTION_MARK_REST_TODAY -> {
+                        val todayEpoch = Instant.ofEpochMilli(System.currentTimeMillis())
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalDate()
+                            .toEpochDay()
+                        repo.toggleRestDay(todayEpoch, isRest = true)
                         Notifier.cancelTransitionAlert(appCtx)
                     }
                 }
@@ -108,8 +131,14 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_END_FAST = "com.lyldz.fasila.ACTION_END_FAST"
         const val ACTION_START_FAST = "com.lyldz.fasila.ACTION_START_FAST"
         const val ACTION_EXTEND_30M = "com.lyldz.fasila.ACTION_EXTEND_30M"
+        const val ACTION_MARK_REST_TODAY = "com.lyldz.fasila.ACTION_MARK_REST_TODAY"
 
-        private val ALLOWED_ACTIONS = setOf(ACTION_END_FAST, ACTION_START_FAST, ACTION_EXTEND_30M)
+        private val ALLOWED_ACTIONS = setOf(
+            ACTION_END_FAST,
+            ACTION_START_FAST,
+            ACTION_EXTEND_30M,
+            ACTION_MARK_REST_TODAY
+        )
     }
 }
 
