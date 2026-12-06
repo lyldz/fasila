@@ -6,6 +6,7 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.lyldz.fasila.FasilaApp
 import com.lyldz.fasila.R
 import com.lyldz.fasila.core.ActiveSessionState
 import com.lyldz.fasila.core.ActiveTimerSnapshot
@@ -103,6 +104,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     var onSystemSyncRequired: (() -> Unit)? = null
 
+    @Volatile
+    private var lastTickerSyncMs: Long = 0L
+
+    init {
+        viewModelScope.launch {
+            repo.syncCircadianState()
+            FasilaApp.refreshCircadianLocationIfPermitted(getApplication())
+            notifySync()
+        }
+    }
+
     private data class CoreSnapshotInput(
         val settings: FasilaSettings,
         val active: SessionEntity?,
@@ -135,6 +147,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) { core, tab, month, upd ->
         val zone = ZoneId.systemDefault()
         val today = Instant.ofEpochMilli(core.nowMs).atZone(zone).toLocalDate()
+        if (core.settings.onboarded && core.settings.protocol.isCircadian) {
+            val isRestToday = core.restDays.contains(today.toEpochDay())
+            val needsRollover = core.active != null &&
+                core.active.protocolId == FastingProtocol.CIRCADIAN.id &&
+                core.nowMs >= core.active.startEpochMs + core.active.targetMinutes * 60_000L
+            val needsInitialStart = core.active == null && !isRestToday
+            if ((needsRollover || needsInitialStart) && core.nowMs - lastTickerSyncMs > 5_000L) {
+                lastTickerSyncMs = core.nowMs
+                viewModelScope.launch {
+                    if (repo.syncCircadianState(core.nowMs, zone)) {
+                        notifySync()
+                    }
+                }
+            }
+        }
         val activeState = core.active?.let { entity ->
             ActiveSessionState(
                 id = entity.id,
@@ -218,6 +245,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     onboarded = true
                 )
             }
+            if (protocol.isCircadian) {
+                repo.syncCircadianState()
+                FasilaApp.refreshCircadianLocationIfPermitted(getApplication(), force = true)
+            }
             notifySync()
         }
     }
@@ -262,6 +293,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch {
             repo.switchProtocol(protocol, customFastHours, customEatHours, applyToCurrent)
+            if (protocol.isCircadian) {
+                FasilaApp.refreshCircadianLocationIfPermitted(getApplication(), force = true)
+            }
             notifySync()
         }
     }

@@ -4,8 +4,11 @@ import com.lyldz.fasila.core.FastingEngine
 import com.lyldz.fasila.core.FastingMood
 import com.lyldz.fasila.core.FastingProtocol
 import com.lyldz.fasila.core.SessionKind
+import com.lyldz.fasila.core.SolarCalculator
 import kotlinx.coroutines.flow.Flow
+import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.abs
 
 class FasilaRepository(
     private val dao: FasilaDao,
@@ -153,32 +156,136 @@ class FasilaRepository(
                 customEatHours = customEatHours ?: cur.customEatHours
             )
         }
-        if (applyToCurrent) {
-            val active = dao.getActiveSession() ?: return
-            val settings = settingsStore.current()
-            val newTarget = if (active.phaseType == SessionKind.FASTING.name) {
-                FastingEngine.targetMinutesForFast(
-                    protocol = protocol,
-                    customFastHours = settings.customFastHours,
-                    startEpochMs = active.startEpochMs,
-                    latitude = settings.latitude,
-                    longitude = settings.longitude,
-                    zoneId = zoneId,
-                    sunriseOffsetMin = settings.sunriseOffsetMin
-                )
-            } else {
-                FastingEngine.targetMinutesForEating(
-                    protocol = protocol,
-                    customEatHours = settings.customEatHours,
-                    startEpochMs = active.startEpochMs,
-                    latitude = settings.latitude,
-                    longitude = settings.longitude,
-                    zoneId = zoneId,
-                    sunsetOffsetMin = settings.sunsetOffsetMin
-                )
+        if (protocol.isCircadian) {
+            val active = dao.getActiveSession()
+            if (active != null && applyToCurrent && active.protocolId != FastingProtocol.CIRCADIAN.id) {
+                val nowMs = System.currentTimeMillis()
+                dao.upsertSession(active.copy(endEpochMs = nowMs.coerceAtLeast(active.startEpochMs + 60_000L)))
             }
-            dao.upsertSession(active.copy(protocolId = protocol.id, targetMinutes = newTarget))
+            syncCircadianState(zoneId = zoneId)
+            return
         }
+
+        val active = dao.getActiveSession() ?: return
+        if (!applyToCurrent) {
+            if (active.protocolId == FastingProtocol.CIRCADIAN.id && active.phaseType == SessionKind.EATING.name) {
+                val nowMs = System.currentTimeMillis()
+                dao.upsertSession(active.copy(endEpochMs = nowMs.coerceAtLeast(active.startEpochMs + 60_000L)))
+            }
+            return
+        }
+        val settings = settingsStore.current()
+        val newTarget = if (active.phaseType == SessionKind.FASTING.name) {
+            FastingEngine.targetMinutesForFast(
+                protocol = protocol,
+                customFastHours = settings.customFastHours,
+                startEpochMs = active.startEpochMs,
+                latitude = settings.latitude,
+                longitude = settings.longitude,
+                zoneId = zoneId,
+                sunriseOffsetMin = settings.sunriseOffsetMin
+            )
+        } else {
+            FastingEngine.targetMinutesForEating(
+                protocol = protocol,
+                customEatHours = settings.customEatHours,
+                startEpochMs = active.startEpochMs,
+                latitude = settings.latitude,
+                longitude = settings.longitude,
+                zoneId = zoneId,
+                sunsetOffsetMin = settings.sunsetOffsetMin
+            )
+        }
+        dao.upsertSession(active.copy(protocolId = protocol.id, targetMinutes = newTarget))
+    }
+
+    /**
+     * Sirkadiyen mod aktifken konuma ve güneş saatlerine göre oruç/yeme penceresini
+     * otomatik olarak başlatır, süresi dolan gece orucunu geçmişe ve seriye işler.
+     */
+    suspend fun syncCircadianState(
+        nowEpochMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Boolean {
+        val settings = settingsStore.current()
+        if (!settings.onboarded || !settings.protocol.isCircadian) return false
+
+        val sched = SolarCalculator.scheduleAt(
+            nowEpochMs = nowEpochMs,
+            latitude = settings.latitude,
+            longitude = settings.longitude,
+            zoneId = zoneId,
+            sunsetOffsetMin = settings.sunsetOffsetMin,
+            sunriseOffsetMin = settings.sunriseOffsetMin
+        )
+        val todayEpoch = Instant.ofEpochMilli(nowEpochMs).atZone(zoneId).toLocalDate().toEpochDay()
+        val isRestToday = dao.getAllRestDays().any { it.epochDay == todayEpoch }
+
+        var changed = false
+        var active = dao.getActiveSession()
+
+        if (active != null) {
+            if (active.protocolId != FastingProtocol.CIRCADIAN.id) {
+                return false
+            }
+            val targetEndMs = active.startEpochMs + active.targetMinutes * 60_000L
+            if (nowEpochMs >= targetEndMs) {
+                if (active.phaseType == SessionKind.FASTING.name) {
+                    dao.upsertSession(active.copy(endEpochMs = targetEndMs, completedTarget = true))
+                } else {
+                    dao.upsertSession(active.copy(endEpochMs = targetEndMs))
+                }
+                active = null
+                changed = true
+            } else {
+                if (isRestToday && active.phaseType == SessionKind.FASTING.name) {
+                    dao.deleteSession(active.id)
+                    return true
+                }
+                val samePhase = (active.phaseType == SessionKind.FASTING.name) == sched.isCurrentlyFastingWindow
+                if (samePhase) {
+                    val expectedMin = ((sched.windowEndMs - active.startEpochMs) / 60_000L).toInt().coerceIn(60, 24 * 60)
+                    if (abs(expectedMin - active.targetMinutes) > 1) {
+                        dao.upsertSession(active.copy(targetMinutes = expectedMin))
+                        return true
+                    }
+                }
+                return false
+            }
+        }
+
+        if (active == null) {
+            val targetMin = ((sched.windowEndMs - sched.windowStartMs) / 60_000L).toInt().coerceIn(60, 24 * 60)
+            if (sched.isCurrentlyFastingWindow) {
+                if (isRestToday) return changed
+                dao.upsertSession(
+                    SessionEntity(
+                        startEpochMs = sched.windowStartMs,
+                        endEpochMs = null,
+                        targetMinutes = targetMin,
+                        protocolId = FastingProtocol.CIRCADIAN.id,
+                        phaseType = SessionKind.FASTING.name,
+                        completedTarget = false,
+                        source = SessionEntity.SOURCE_APP
+                    )
+                )
+                changed = true
+            } else {
+                dao.upsertSession(
+                    SessionEntity(
+                        startEpochMs = sched.windowStartMs,
+                        endEpochMs = null,
+                        targetMinutes = targetMin,
+                        protocolId = FastingProtocol.CIRCADIAN.id,
+                        phaseType = SessionKind.EATING.name,
+                        completedTarget = false,
+                        source = SessionEntity.SOURCE_APP
+                    )
+                )
+                changed = true
+            }
+        }
+        return changed
     }
 
     suspend fun addManualPastFast(
@@ -242,6 +349,23 @@ class FasilaRepository(
             )
         } else {
             dao.deleteRestDay(epochDay)
+        }
+        val settings = settingsStore.current()
+        if (settings.protocol.isCircadian) {
+            val todayEpoch = Instant.ofEpochMilli(System.currentTimeMillis())
+                .atZone(ZoneId.systemDefault())
+                .toLocalDate()
+                .toEpochDay()
+            if (epochDay == todayEpoch) {
+                if (isRest) {
+                    val active = dao.getActiveSession()
+                    if (active != null && active.protocolId == FastingProtocol.CIRCADIAN.id && active.phaseType == SessionKind.FASTING.name) {
+                        dao.deleteSession(active.id)
+                    }
+                } else {
+                    syncCircadianState()
+                }
+            }
         }
     }
 

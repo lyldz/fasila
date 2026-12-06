@@ -26,11 +26,17 @@ class AlarmReceiver : BroadcastReceiver() {
         FasilaApp.appScope.launch {
             try {
                 val appCtx = context.applicationContext
-                val settings = SettingsStore(appCtx).current()
-                val active = FasilaDatabase.get(appCtx).dao().getActiveSession()
+                val settingsStore = SettingsStore(appCtx)
+                val settings = settingsStore.current()
+                val dao = FasilaDatabase.get(appCtx).dao()
+                val repo = FasilaRepository(dao, settingsStore)
 
                 when (action) {
                     AlertScheduler.ACTION_TRANSITION_ALARM -> {
+                        if (settings.protocol.isCircadian) {
+                            repo.syncCircadianState()
+                        }
+                        val active = dao.getActiveSession()
                         val kind = TransitionKind.fromName(kindRaw)
                         Notifier.showTransitionAlert(
                             context = appCtx,
@@ -41,9 +47,14 @@ class AlarmReceiver : BroadcastReceiver() {
                             targetMs = targetMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
                             cityName = city ?: settings.cityName
                         )
-                        Notifier.updateOngoingNotification(appCtx, settings, active)
+                        if (settings.protocol.isCircadian) {
+                            FasilaApp.syncSystemSurfaces(appCtx)
+                        } else {
+                            Notifier.updateOngoingNotification(appCtx, settings, active)
+                        }
                     }
                     AlertScheduler.ACTION_PHASE_ALARM -> {
+                        val active = dao.getActiveSession()
                         if (settings.phaseNotificationsEnabled && active != null) {
                             val phase = MetabolicPhase.entries.firstOrNull { it.index == phaseIndex }
                             if (phase != null) {

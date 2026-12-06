@@ -52,7 +52,7 @@ class FasilaTileService : TileService() {
         FasilaApp.appScope.launch {
             val store = SettingsStore(appCtx)
             val settings = store.current()
-            if (!settings.onboarded) {
+            if (!settings.onboarded || settings.protocol.isCircadian) {
                 withContext(Dispatchers.Main) { openApp() }
                 return@launch
             }

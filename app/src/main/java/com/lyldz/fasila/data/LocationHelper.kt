@@ -21,6 +21,13 @@ data class ResolvedLocation(
 
 object LocationHelper {
 
+    fun hasMeaningfulShift(
+        oldLat: Double,
+        oldLon: Double,
+        newLat: Double,
+        newLon: Double
+    ): Boolean = kotlin.math.abs(oldLat - newLat) > 0.02 || kotlin.math.abs(oldLon - newLon) > 0.02
+
     fun hasLocationPermission(context: Context): Boolean {
         val coarse = ContextCompat.checkSelfPermission(
             context,

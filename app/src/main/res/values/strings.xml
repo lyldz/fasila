@@ -27,6 +27,8 @@
     <string name="action_delay_30">+30 dk Ertele</string>
     <string name="action_mark_rest_today">Bugünü Mola Günü Yap</string>
     <string name="action_unmark_rest_today">Mola Gününü Kaldır</string>
+    <string name="action_end_fast_early">Orucu Erken Bitir</string>
+    <string name="circadian_auto_badge">Konuma göre otomatik · %1$s (%2$s – %3$s)</string>
 
     <string name="label_start">Başlangıç: %1$s</string>
     <string name="label_target">Hedef: %1$s</string>

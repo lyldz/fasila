@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -144,9 +146,9 @@ fun HomeScreen(
             }
         }
 
-        Spacer(Modifier.weight(0.7f))
+        Spacer(Modifier.weight(0.45f))
 
-        // Merkez Canlı Halka
+        // Merkez Canlı Halka (Büyütülmüş)
         val ringColor = when (snap.kind) {
             SessionKind.FASTING -> colors.copper
             SessionKind.EATING -> colors.indigo
@@ -157,12 +159,17 @@ fun HomeScreen(
             else -> (snap.progressFraction * 360f).coerceIn(0f, 360f)
         }
 
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier.size(258.dp)
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val strokePx = 15.dp.toPx()
+            val ringSize = (maxWidth * 0.84f).coerceIn(288.dp, 340.dp)
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(ringSize)
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 17.dp.toPx()
                 val pad = strokePx / 2f + 6.dp.toPx()
                 val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
                 val topLeft = Offset(pad, pad)
@@ -243,8 +250,10 @@ fun HomeScreen(
                 }
                 Text(
                     text = mainClock,
-                    fontSize = 36.sp,
+                    fontSize = 52.sp,
                     fontWeight = FontWeight.Bold,
+                    letterSpacing = (-1).sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                     color = colors.text,
                     maxLines = 1
                 )
@@ -314,9 +323,10 @@ fun HomeScreen(
                     }
                 }
             }
+            }
         }
 
-        Spacer(Modifier.weight(0.7f))
+        Spacer(Modifier.weight(0.45f))
 
         // Bilgi Kartı
         Surface(
@@ -326,7 +336,9 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(18.dp))
-                .clickable(enabled = active != null) { showEditStartDialog = true }
+                .clickable(enabled = active != null && !state.settings.protocol.isCircadian) {
+                    showEditStartDialog = true
+                }
         ) {
             Column(
                 modifier = Modifier
@@ -412,96 +424,31 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        // Ana Aksiyon Düğmesi
-        when (snap.kind) {
-            SessionKind.FASTING -> {
-                Button(
-                    onClick = {
-                        if (state.settings.showMoodAndNote) {
-                            showFinishDialog = true
-                        } else {
-                            onEndFast(null, null)
-                        }
-                    },
-                    shape = RoundedCornerShape(26.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.copper,
-                        contentColor = colors.onAccent
+        // Ana Aksiyon Alanı
+        if (state.settings.protocol.isCircadian) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = colors.card,
+                border = BorderStroke(1.dp, colors.cardBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(
+                        R.string.circadian_auto_badge,
+                        state.settings.cityName,
+                        Format.timeOnly(state.circadianSchedule.todaySunriseMs, zone),
+                        Format.timeOnly(state.circadianSchedule.todaySunsetMs, zone)
                     ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_end_fast),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                TextButton(onClick = { showEditStartDialog = true }) {
-                    Text(
-                        text = stringResource(R.string.action_edit_start),
-                        color = colors.indigo,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.mutedText,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                )
             }
-            SessionKind.EATING -> {
-                Button(
-                    onClick = onStartFast,
-                    shape = RoundedCornerShape(26.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.copper,
-                        contentColor = colors.onAccent
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_start_fast_early),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = { showEditStartDialog = true }) {
-                        Text(
-                            text = stringResource(R.string.action_edit_start),
-                            color = colors.indigo,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                    TextButton(onClick = onStopEating) {
-                        Text(
-                            text = stringResource(R.string.action_stop_eating),
-                            color = colors.mutedText,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                }
-            }
-            null -> {
-                Button(
-                    onClick = onStartFast,
-                    shape = RoundedCornerShape(26.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colors.copper,
-                        contentColor = colors.onAccent
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.action_start_fast),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 TextButton(onClick = onToggleTodayRest) {
                     Text(
                         text = stringResource(
@@ -511,6 +458,125 @@ fun HomeScreen(
                         color = colors.indigo,
                         style = MaterialTheme.typography.labelLarge
                     )
+                }
+                if (snap.kind == SessionKind.FASTING) {
+                    TextButton(
+                        onClick = {
+                            if (state.settings.showMoodAndNote) {
+                                showFinishDialog = true
+                            } else {
+                                onEndFast(null, null)
+                            }
+                        }
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_end_fast_early),
+                            color = colors.mutedText,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+        } else {
+            when (snap.kind) {
+                SessionKind.FASTING -> {
+                    Button(
+                        onClick = {
+                            if (state.settings.showMoodAndNote) {
+                                showFinishDialog = true
+                            } else {
+                                onEndFast(null, null)
+                            }
+                        },
+                        shape = RoundedCornerShape(26.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.copper,
+                            contentColor = colors.onAccent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_end_fast),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    TextButton(onClick = { showEditStartDialog = true }) {
+                        Text(
+                            text = stringResource(R.string.action_edit_start),
+                            color = colors.indigo,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+                SessionKind.EATING -> {
+                    Button(
+                        onClick = onStartFast,
+                        shape = RoundedCornerShape(26.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.copper,
+                            contentColor = colors.onAccent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_start_fast_early),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { showEditStartDialog = true }) {
+                            Text(
+                                text = stringResource(R.string.action_edit_start),
+                                color = colors.indigo,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        TextButton(onClick = onStopEating) {
+                            Text(
+                                text = stringResource(R.string.action_stop_eating),
+                                color = colors.mutedText,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+                }
+                null -> {
+                    Button(
+                        onClick = onStartFast,
+                        shape = RoundedCornerShape(26.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.copper,
+                            contentColor = colors.onAccent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_start_fast),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    TextButton(onClick = onToggleTodayRest) {
+                        Text(
+                            text = stringResource(
+                                if (state.isTodayRestDay) R.string.action_unmark_rest_today
+                                else R.string.action_mark_rest_today
+                            ),
+                            color = colors.indigo,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
         }

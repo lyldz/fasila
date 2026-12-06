@@ -3,6 +3,8 @@ package com.lyldz.fasila
 import android.app.Application
 import android.content.Context
 import com.lyldz.fasila.data.FasilaDatabase
+import com.lyldz.fasila.data.FasilaRepository
+import com.lyldz.fasila.data.LocationHelper
 import com.lyldz.fasila.data.SettingsStore
 import com.lyldz.fasila.notify.AlertScheduler
 import com.lyldz.fasila.notify.Notifier
@@ -24,15 +26,60 @@ class FasilaApp : Application() {
     companion object {
         val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+        @Volatile
+        private var lastAutoLocationMs: Long = 0L
+
+        private const val AUTO_LOCATION_MIN_INTERVAL_MS = 3L * 60L * 60L * 1000L
+
         fun syncSystemSurfaces(context: Context) {
             val appCtx = context.applicationContext
             appScope.launch {
-                val settings = SettingsStore(appCtx).current()
-                val active = FasilaDatabase.get(appCtx).dao().getActiveSession()
+                val settingsStore = SettingsStore(appCtx)
+                val dao = FasilaDatabase.get(appCtx).dao()
+                val repo = FasilaRepository(dao, settingsStore)
+                var settings = settingsStore.current()
+                if (settings.onboarded && settings.protocol.isCircadian) {
+                    repo.syncCircadianState()
+                    settings = settingsStore.current()
+                }
+                val active = dao.getActiveSession()
                 AlertScheduler.rescheduleAll(appCtx, settings, active)
                 Notifier.updateOngoingNotification(appCtx, settings, active)
                 FasilaWidget.refreshAll(appCtx)
                 FasilaTileService.requestRefresh(appCtx)
+            }
+        }
+
+        fun refreshCircadianLocationIfPermitted(context: Context, force: Boolean = false) {
+            val appCtx = context.applicationContext
+            val nowMs = System.currentTimeMillis()
+            if (!force && nowMs - lastAutoLocationMs < AUTO_LOCATION_MIN_INTERVAL_MS) return
+            appScope.launch {
+                val settingsStore = SettingsStore(appCtx)
+                val settings = settingsStore.current()
+                if (!settings.onboarded || !settings.protocol.isCircadian) return@launch
+                if (!LocationHelper.hasLocationPermission(appCtx)) return@launch
+
+                lastAutoLocationMs = nowMs
+                val resolved = LocationHelper.fetchCurrentLocation(appCtx) ?: return@launch
+                if (
+                    LocationHelper.hasMeaningfulShift(
+                        settings.latitude,
+                        settings.longitude,
+                        resolved.latitude,
+                        resolved.longitude
+                    ) || resolved.displayName != settings.cityName
+                ) {
+                    settingsStore.update {
+                        it.copy(
+                            useGpsLocation = true,
+                            cityName = resolved.displayName,
+                            latitude = resolved.latitude,
+                            longitude = resolved.longitude
+                        )
+                    }
+                    syncSystemSurfaces(appCtx)
+                }
             }
         }
     }
