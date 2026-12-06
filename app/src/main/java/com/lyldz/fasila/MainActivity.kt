@@ -1,24 +1,250 @@
 package com.lyldz.fasila
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.ui.res.stringResource
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lyldz.fasila.data.Backup
+import com.lyldz.fasila.data.ThemeMode
+import com.lyldz.fasila.ui.FasilaBottomBar
+import com.lyldz.fasila.ui.FasilaUiEffect
+import com.lyldz.fasila.ui.HistoryScreen
+import com.lyldz.fasila.ui.HomeScreen
+import com.lyldz.fasila.ui.MainTab
+import com.lyldz.fasila.ui.MainViewModel
+import com.lyldz.fasila.ui.OnboardingScreen
+import com.lyldz.fasila.ui.SettingsScreen
+import com.lyldz.fasila.ui.theme.FasilaTheme
+import com.lyldz.fasila.ui.theme.LocalFasilaColors
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
+
+    private val viewModel: MainViewModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        val appVersion = readAppVersionName()
+
         setContent {
-            MaterialTheme {
-                Surface {
-                    Text(text = stringResource(R.string.app_name))
+            val state by viewModel.state.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (state.settings.themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+            }
+
+            val view = LocalView.current
+            SideEffect {
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !isDark
+                    isAppearanceLightNavigationBars = !isDark
+                }
+            }
+
+            FasilaTheme(darkTheme = isDark) {
+                val context = LocalContext.current
+                val colors = LocalFasilaColors.current
+                val snackbarHostState = remember { SnackbarHostState() }
+                var pendingExportJson by remember { mutableStateOf<String?>(null) }
+
+                val exportLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.CreateDocument("application/json")
+                ) { uri ->
+                    val payload = pendingExportJson
+                    pendingExportJson = null
+                    if (uri != null && payload != null) {
+                        val ok = Backup.writeToUri(context, uri, payload)
+                        val msgRes = if (ok) R.string.msg_backup_exported else R.string.msg_backup_failed
+                        Toast.makeText(context, context.getString(msgRes), Toast.LENGTH_SHORT).show()
+                    }
+                }
+
+                val importLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        val raw = Backup.readFromUri(context, uri)
+                        if (raw != null) {
+                            viewModel.importBackup(raw)
+                        } else {
+                            Toast.makeText(
+                                context,
+                                context.getString(R.string.msg_backup_failed),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+
+                val notifPermLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { _ -> }
+
+                val locationPermLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    if (granted) {
+                        viewModel.refreshLocationFromGps()
+                    }
+                }
+
+                LaunchedEffect(Unit) {
+                    viewModel.effects.collect { effect ->
+                        when (effect) {
+                            is FasilaUiEffect.ShowMessage -> {
+                                val text = if (effect.arg != null) {
+                                    context.getString(effect.messageRes, effect.arg)
+                                } else {
+                                    context.getString(effect.messageRes)
+                                }
+                                snackbarHostState.showSnackbar(text)
+                            }
+                            is FasilaUiEffect.ExportJsonReady -> {
+                                pendingExportJson = effect.json
+                                exportLauncher.launch("fasila-yedek-${LocalDate.now()}.json")
+                            }
+                            is FasilaUiEffect.LaunchInstall -> {
+                                runCatching { context.startActivity(effect.intent) }
+                            }
+                        }
+                    }
+                }
+
+                val requestNotifPermission: () -> Unit = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
+                }
+
+                val requestGpsOrRefresh: () -> Unit = {
+                    val hasLoc = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasLoc) {
+                        viewModel.refreshLocationFromGps()
+                    } else {
+                        locationPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    }
+                }
+
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = colors.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    snackbarHost = { SnackbarHost(snackbarHostState) },
+                    bottomBar = {
+                        if (state.settings.onboarded) {
+                            FasilaBottomBar(
+                                selectedTab = state.selectedTab,
+                                onSelect = { viewModel.selectTab(it) }
+                            )
+                        }
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                            .statusBarsPadding()
+                            .then(
+                                if (!state.settings.onboarded) Modifier.navigationBarsPadding()
+                                else Modifier
+                            )
+                    ) {
+                        if (!state.settings.onboarded) {
+                            OnboardingScreen(
+                                onRequestPermissions = requestNotifPermission,
+                                onComplete = { proto, city ->
+                                    viewModel.completeOnboarding(proto, city)
+                                }
+                            )
+                        } else {
+                            when (state.selectedTab) {
+                                MainTab.TIMER -> HomeScreen(
+                                    state = state,
+                                    onStartFast = viewModel::startFast,
+                                    onEndFast = viewModel::endFast,
+                                    onStopEating = viewModel::stopEatingWindow,
+                                    onAdjustStart = viewModel::adjustActiveStart,
+                                    onSelectProtocol = viewModel::selectProtocol,
+                                    onToggleTodayRest = viewModel::toggleTodayRestDay
+                                )
+                                MainTab.HISTORY -> HistoryScreen(
+                                    state = state,
+                                    onShiftMonth = viewModel::shiftMonth,
+                                    onToggleRestDay = viewModel::toggleRestDay,
+                                    onAddManualFast = viewModel::addManualPastFast,
+                                    onUpdateFast = viewModel::updatePastFast,
+                                    onDeleteFast = viewModel::deletePastFast
+                                )
+                                MainTab.SETTINGS -> SettingsScreen(
+                                    state = state,
+                                    appVersionName = appVersion,
+                                    onUpdateSettings = viewModel::updateSettings,
+                                    onSelectCity = viewModel::selectCity,
+                                    onRequestGpsLocation = requestGpsOrRefresh,
+                                    onRequestPostNotifPermission = requestNotifPermission,
+                                    onSendTestFullScreenAlert = { },
+                                    onExportJson = viewModel::exportBackup,
+                                    onImportJson = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                                    onResetDefaults = viewModel::resetSettings,
+                                    onCheckUpdates = { viewModel.checkForUpdates(appVersion) },
+                                    onDownloadAndInstall = viewModel::downloadAndInstall
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+
+    private fun readAppVersionName(): String = runCatching {
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0)
+        }
+        info.versionName ?: "0.1.0"
+    }.getOrDefault("0.1.0")
 }

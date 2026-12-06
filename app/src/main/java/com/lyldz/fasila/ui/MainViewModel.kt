@@ -1,0 +1,416 @@
+package com.lyldz.fasila.ui
+
+import android.app.Application
+import android.content.Intent
+import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.lyldz.fasila.R
+import com.lyldz.fasila.core.ActiveSessionState
+import com.lyldz.fasila.core.ActiveTimerSnapshot
+import com.lyldz.fasila.core.CircadianSchedule
+import com.lyldz.fasila.core.CompletedFastRecord
+import com.lyldz.fasila.core.DayHeatStatus
+import com.lyldz.fasila.core.FastingEngine
+import com.lyldz.fasila.core.FastingMood
+import com.lyldz.fasila.core.FastingProtocol
+import com.lyldz.fasila.core.FastingStats
+import com.lyldz.fasila.core.SessionKind
+import com.lyldz.fasila.core.SolarCalculator
+import com.lyldz.fasila.core.StatsCalculator
+import com.lyldz.fasila.core.StreakRule
+import com.lyldz.fasila.core.TurkeyCities
+import com.lyldz.fasila.data.FasilaDatabase
+import com.lyldz.fasila.data.FasilaRepository
+import com.lyldz.fasila.data.FasilaSettings
+import com.lyldz.fasila.data.LocationHelper
+import com.lyldz.fasila.data.ReleaseInfo
+import com.lyldz.fasila.data.SessionEntity
+import com.lyldz.fasila.data.SettingsStore
+import com.lyldz.fasila.data.ThemeMode
+import com.lyldz.fasila.data.Updater
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
+
+@Immutable
+sealed interface UpdateUiState {
+    data object Idle : UpdateUiState
+    data object Checking : UpdateUiState
+    data object UpToDate : UpdateUiState
+    data class Available(val release: ReleaseInfo) : UpdateUiState
+    data object Downloading : UpdateUiState
+    data object Error : UpdateUiState
+}
+
+@Immutable
+data class FasilaUiState(
+    val selectedTab: MainTab = MainTab.TIMER,
+    val settings: FasilaSettings = FasilaSettings(),
+    val activeSession: SessionEntity? = null,
+    val timerSnapshot: ActiveTimerSnapshot = FastingEngine.snapshot(null, FastingProtocol.P16_8, 0L),
+    val circadianSchedule: CircadianSchedule = CircadianSchedule(false, 0L, 0L, 0L, 0L),
+    val stats: FastingStats = FastingStats(0, 0, 0, 0, 0, 0),
+    val completedFasts: List<SessionEntity> = emptyList(),
+    val restEpochDays: Set<Long> = emptySet(),
+    val isTodayRestDay: Boolean = false,
+    val selectedMonth: YearMonth = YearMonth.now(),
+    val monthlyHeatmap: Map<LocalDate, DayHeatStatus> = emptyMap(),
+    val nowEpochMs: Long = System.currentTimeMillis(),
+    val updateState: UpdateUiState = UpdateUiState.Idle
+)
+
+sealed interface FasilaUiEffect {
+    data class ShowMessage(@StringRes val messageRes: Int, val arg: String? = null) : FasilaUiEffect
+    data class ExportJsonReady(val json: String) : FasilaUiEffect
+    data class LaunchInstall(val intent: Intent) : FasilaUiEffect
+}
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val repo = FasilaRepository(
+        dao = FasilaDatabase.get(application).dao(),
+        settingsStore = SettingsStore(application)
+    )
+
+    private val selectedTab = MutableStateFlow(MainTab.TIMER)
+    private val selectedMonth = MutableStateFlow(YearMonth.now())
+    private val updateState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
+
+    private val _effects = Channel<FasilaUiEffect>(Channel.BUFFERED)
+    val effects: Flow<FasilaUiEffect> = _effects.receiveAsFlow()
+
+    private val tickerFlow: Flow<Long> = flow {
+        while (true) {
+            emit(System.currentTimeMillis())
+            delay(1000L)
+        }
+    }
+
+    var onSystemSyncRequired: (() -> Unit)? = null
+
+    private data class CoreSnapshotInput(
+        val settings: FasilaSettings,
+        val active: SessionEntity?,
+        val fasts: List<SessionEntity>,
+        val restDays: Set<Long>,
+        val nowMs: Long
+    )
+
+    private val baseFlow = combine(
+        repo.settingsFlow,
+        repo.activeSessionFlow,
+        repo.completedFastsFlow,
+        repo.restDaysFlow,
+        tickerFlow
+    ) { settings, active, fasts, restDays, nowMs ->
+        CoreSnapshotInput(
+            settings = settings,
+            active = active,
+            fasts = fasts,
+            restDays = restDays.map { it.epochDay }.toSet(),
+            nowMs = nowMs
+        )
+    }
+
+    val state: StateFlow<FasilaUiState> = combine(
+        baseFlow,
+        selectedTab,
+        selectedMonth,
+        updateState
+    ) { core, tab, month, upd ->
+        val zone = ZoneId.systemDefault()
+        val today = Instant.ofEpochMilli(core.nowMs).atZone(zone).toLocalDate()
+        val activeState = core.active?.let { entity ->
+            ActiveSessionState(
+                id = entity.id,
+                kind = if (entity.phaseType == SessionKind.EATING.name) SessionKind.EATING else SessionKind.FASTING,
+                protocolId = entity.protocolId,
+                startEpochMs = entity.startEpochMs,
+                targetMinutes = entity.targetMinutes
+            )
+        }
+        val timerSnap = FastingEngine.snapshot(activeState, core.settings.protocol, core.nowMs)
+        val circadian = SolarCalculator.scheduleAt(
+            nowEpochMs = core.nowMs,
+            latitude = core.settings.latitude,
+            longitude = core.settings.longitude,
+            zoneId = zone,
+            sunsetOffsetMin = core.settings.sunsetOffsetMin,
+            sunriseOffsetMin = core.settings.sunriseOffsetMin
+        )
+        val records = core.fasts.mapNotNull { entity ->
+            val end = entity.endEpochMs ?: return@mapNotNull null
+            CompletedFastRecord(
+                id = entity.id,
+                startEpochMs = entity.startEpochMs,
+                endEpochMs = end,
+                targetMinutes = entity.targetMinutes,
+                protocolId = entity.protocolId
+            )
+        }
+        val stats = StatsCalculator.calculate(
+            records = records,
+            restEpochDays = core.restDays,
+            rule = core.settings.streakRule,
+            today = today,
+            zoneId = zone
+        )
+        val heatmap = StatsCalculator.monthlyHeatmap(
+            month = month,
+            records = records,
+            restEpochDays = core.restDays,
+            rule = core.settings.streakRule,
+            zoneId = zone
+        )
+        FasilaUiState(
+            selectedTab = tab,
+            settings = core.settings,
+            activeSession = core.active,
+            timerSnapshot = timerSnap,
+            circadianSchedule = circadian,
+            stats = stats,
+            completedFasts = core.fasts,
+            restEpochDays = core.restDays,
+            isTodayRestDay = core.restDays.contains(today.toEpochDay()),
+            selectedMonth = month,
+            monthlyHeatmap = heatmap,
+            nowEpochMs = core.nowMs,
+            updateState = upd
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = FasilaUiState()
+    )
+
+    fun selectTab(tab: MainTab) {
+        selectedTab.update { tab }
+    }
+
+    fun shiftMonth(delta: Long) {
+        selectedMonth.update { it.plusMonths(delta) }
+    }
+
+    fun completeOnboarding(protocol: FastingProtocol, cityName: String?) {
+        viewModelScope.launch {
+            repo.settingsStore.update { cur ->
+                val city = TurkeyCities.findByName(cityName) ?: TurkeyCities.findByName(cur.cityName) ?: TurkeyCities.defaultCity
+                cur.copy(
+                    protocolId = protocol.id,
+                    cityName = city.name,
+                    latitude = city.latitude,
+                    longitude = city.longitude,
+                    onboarded = true
+                )
+            }
+            notifySync()
+        }
+    }
+
+    fun startFast() {
+        viewModelScope.launch {
+            repo.startFast(System.currentTimeMillis(), SessionEntity.SOURCE_APP)
+            notifySync()
+        }
+    }
+
+    fun endFast(mood: FastingMood?, note: String?) {
+        viewModelScope.launch {
+            repo.endActiveFast(System.currentTimeMillis(), mood, note, SessionEntity.SOURCE_APP)
+            notifySync()
+        }
+    }
+
+    fun stopEatingWindow() {
+        viewModelScope.launch {
+            repo.stopEatingWindow(System.currentTimeMillis())
+            notifySync()
+        }
+    }
+
+    fun adjustActiveStart(newStartEpochMs: Long) {
+        viewModelScope.launch {
+            val ok = repo.adjustActiveStart(newStartEpochMs)
+            if (ok) {
+                notifySync()
+            } else {
+                _effects.send(FasilaUiEffect.ShowMessage(R.string.edit_start_future_error))
+            }
+        }
+    }
+
+    fun selectProtocol(
+        protocol: FastingProtocol,
+        customFastHours: Int? = null,
+        customEatHours: Int? = null,
+        applyToCurrent: Boolean = false
+    ) {
+        viewModelScope.launch {
+            repo.switchProtocol(protocol, customFastHours, customEatHours, applyToCurrent)
+            notifySync()
+        }
+    }
+
+    fun toggleTodayRestDay() {
+        val todayEpoch = LocalDate.now().toEpochDay()
+        val currentlyRest = state.value.restEpochDays.contains(todayEpoch)
+        toggleRestDay(todayEpoch, !currentlyRest)
+    }
+
+    fun toggleRestDay(epochDay: Long, isRest: Boolean) {
+        viewModelScope.launch {
+            repo.toggleRestDay(epochDay, isRest)
+            notifySync()
+        }
+    }
+
+    fun addManualPastFast(
+        startEpochMs: Long,
+        endEpochMs: Long,
+        protocolId: String,
+        targetMinutes: Int,
+        mood: FastingMood?,
+        note: String?
+    ) {
+        viewModelScope.launch {
+            repo.addManualPastFast(startEpochMs, endEpochMs, protocolId, targetMinutes, mood, note)
+            notifySync()
+        }
+    }
+
+    fun updatePastFast(id: Long, startEpochMs: Long, endEpochMs: Long, mood: FastingMood?, note: String?) {
+        viewModelScope.launch {
+            repo.updatePastFast(id, startEpochMs, endEpochMs, mood, note)
+            notifySync()
+        }
+    }
+
+    fun deletePastFast(id: Long) {
+        viewModelScope.launch {
+            repo.deletePastFast(id)
+            notifySync()
+        }
+    }
+
+    fun updateSettings(transform: (FasilaSettings) -> FasilaSettings) {
+        viewModelScope.launch {
+            repo.settingsStore.update(transform)
+            notifySync()
+        }
+    }
+
+    fun selectCity(cityName: String) {
+        val city = TurkeyCities.findByName(cityName) ?: return
+        updateSettings {
+            it.copy(
+                useGpsLocation = false,
+                cityName = city.name,
+                latitude = city.latitude,
+                longitude = city.longitude
+            )
+        }
+    }
+
+    fun refreshLocationFromGps() {
+        viewModelScope.launch {
+            val resolved = LocationHelper.fetchCurrentLocation(getApplication())
+            if (resolved != null) {
+                repo.settingsStore.update {
+                    it.copy(
+                        useGpsLocation = true,
+                        cityName = resolved.displayName,
+                        latitude = resolved.latitude,
+                        longitude = resolved.longitude
+                    )
+                }
+                notifySync()
+                _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_updated, resolved.displayName))
+            } else {
+                _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_failed))
+            }
+        }
+    }
+
+    fun exportBackup() {
+        viewModelScope.launch {
+            val json = repo.exportBackupJson()
+            _effects.send(FasilaUiEffect.ExportJsonReady(json))
+        }
+    }
+
+    fun importBackup(rawJson: String) {
+        viewModelScope.launch {
+            val ok = repo.importBackupJson(rawJson)
+            if (ok) {
+                notifySync()
+                _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_backup_imported))
+            } else {
+                _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_backup_failed))
+            }
+        }
+    }
+
+    fun resetSettings() {
+        viewModelScope.launch {
+            repo.settingsStore.resetToDefaults(keepOnboarded = true)
+            notifySync()
+            _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_settings_reset))
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        updateSettings { it.copy(themeModeId = mode.id) }
+    }
+
+    fun setStreakRule(rule: StreakRule) {
+        updateSettings { it.copy(streakRuleId = rule.id) }
+    }
+
+    fun checkForUpdates(currentVersion: String) {
+        viewModelScope.launch {
+            updateState.update { UpdateUiState.Checking }
+            val result = Updater.checkLatest(currentVersion)
+            updateState.update {
+                result.fold(
+                    onSuccess = { rel -> if (rel == null) UpdateUiState.UpToDate else UpdateUiState.Available(rel) },
+                    onFailure = { UpdateUiState.Error }
+                )
+            }
+        }
+    }
+
+    fun downloadAndInstall(release: ReleaseInfo) {
+        viewModelScope.launch {
+            updateState.update { UpdateUiState.Downloading }
+            val res = Updater.downloadAndInstallIntent(getApplication(), release)
+            res.fold(
+                onSuccess = { intent ->
+                    updateState.update { UpdateUiState.Available(release) }
+                    _effects.send(FasilaUiEffect.LaunchInstall(intent))
+                },
+                onFailure = {
+                    updateState.update { UpdateUiState.Error }
+                }
+            )
+        }
+    }
+
+    private fun notifySync() {
+        onSystemSyncRequired?.invoke()
+    }
+}
