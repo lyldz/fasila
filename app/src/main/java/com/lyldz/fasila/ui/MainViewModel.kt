@@ -34,6 +34,7 @@ import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.SettingsStore
 import com.lyldz.fasila.data.Updater
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -317,6 +318,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         longitude: Double,
         useGpsLocation: Boolean
     ) {
+        gpsRequest?.cancel()
         viewModelScope.launch {
             repo.settingsStore.update { cur ->
                 cur.copy(
@@ -449,8 +451,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var gpsRequest: Job? = null
+
     fun selectCity(cityName: String) {
         val city = TurkeyCities.findByName(cityName) ?: return
+        gpsRequest?.cancel()
         updateSettings {
             it.copy(
                 useGpsLocation = false,
@@ -464,6 +469,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Elle enlem/boylam: GPS otomatik güncellemeyi kapatır, yanlış konumda ezilmez. */
     fun setManualLocation(latitude: Double, longitude: Double) {
         if (!latitude.isFinite() || !longitude.isFinite()) return
+        gpsRequest?.cancel()
         updateSettings {
             it.copy(
                 useGpsLocation = false,
@@ -475,7 +481,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshLocationFromGps(onResolved: ((ResolvedLocation) -> Unit)? = null) {
-        viewModelScope.launch {
+        gpsRequest?.cancel()
+        gpsRequest = viewModelScope.launch {
             val resolved = LocationHelper.fetchCurrentLocation(getApplication())
             if (resolved != null) {
                 repo.settingsStore.update {

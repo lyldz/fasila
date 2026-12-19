@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import com.lyldz.fasila.data.FasilaDatabase
 import com.lyldz.fasila.data.FasilaRepository
+import com.lyldz.fasila.data.FasilaSettings
+import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.LocationHelper
 import com.lyldz.fasila.data.SettingsStore
 import com.lyldz.fasila.notify.AlertScheduler
@@ -76,16 +78,17 @@ class FasilaApp : Application() {
                 val newName = if (keepOldLabel) settings.cityName else resolved.displayName
                 if (shifted || newName != settings.cityName) {
                     settingsStore.update {
-                        it.copy(
-                            useGpsLocation = true,
-                            cityName = newName,
-                            latitude = resolved.latitude,
-                            longitude = resolved.longitude
-                        )
+                        it.applyAutoLocation(resolved, newName)
                     }
                     syncSystemSurfaces(appCtx)
                 }
             }
         }
     }
+}
+
+internal fun FasilaSettings.applyAutoLocation(resolved: ResolvedLocation, name: String): FasilaSettings {
+    // Konum beklenirken kullanıcı elle seçim yapmış olabilir. DataStore içindeki güncel tercihi koru.
+    if (!onboarded || !useGpsLocation) return this
+    return copy(cityName = name, latitude = resolved.latitude, longitude = resolved.longitude)
 }
