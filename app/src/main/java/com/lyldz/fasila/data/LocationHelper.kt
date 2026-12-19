@@ -10,6 +10,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
+import com.lyldz.fasila.core.DistrictIndex
 import com.lyldz.fasila.core.TurkeyCities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -120,11 +121,31 @@ object LocationHelper {
         )
     }
 
-    /** Koordinattan etiket üretir (ağ gerekir). İlçe çözülemezse yalnızca il adı döner (ikinci değer false). */
+    /**
+     * Koordinattan etiket üretir. Asıl kaynak gömülü ilçe listesi (çevrimdışı, dışarı veri gitmez);
+     * liste bulamazsa (100 km'den uzak ya da asset okunamadı) Google Geocoder yedek olarak denenir.
+     * İkisi de sonuç vermezse: Türkiye içindeyse en yakın il adı, değilse yalnızca koordinat.
+     * İkinci değer: ilçe çözüldü mü.
+     */
     suspend fun resolvePlace(context: Context, latitude: Double, longitude: Double): Pair<String, Boolean> {
-        val fallbackCity = TurkeyCities.nearest(latitude, longitude).name
-        return labelFromParts(geocode(context, latitude, longitude), fallbackCity)
+        DistrictIndex.load(context)?.let { index ->
+            DistrictIndex.labelFor(index, latitude, longitude)?.let { return it.take(64) to true }
+        }
+        val nearestCity = TurkeyCities.nearest(latitude, longitude)
+        val parts = geocode(context, latitude, longitude)
+        val label = labelFromParts(parts, "")
+        if (label.second) return label
+        if (parts.isNotEmpty() && label.first.isNotEmpty()) return label
+        val cityKm = DistrictIndex.haversineKm(latitude, longitude, nearestCity.latitude, nearestCity.longitude)
+        return if (cityKm <= DistrictIndex.MAX_DISTANCE_KM * 3) {
+            nearestCity.name to false
+        } else {
+            coordinateLabel(latitude, longitude) to false
+        }
     }
+
+    fun coordinateLabel(latitude: Double, longitude: Double): String =
+        String.format(Locale.US, "%.2f, %.2f", latitude, longitude)
 
     private suspend fun geocode(context: Context, latitude: Double, longitude: Double): List<AddressParts> =
         withContext(Dispatchers.IO) {
