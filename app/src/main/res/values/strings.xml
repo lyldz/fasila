@@ -19,6 +19,7 @@
     <string name="status_rest_day">MOLA GÜNÜ</string>
 
     <string name="action_start_fast">Orucu Başlat</string>
+    <string name="action_phase_detail">Faz Detayı</string>
     <string name="action_end_fast">Orucu Bitir</string>
     <string name="action_start_fast_early">Oruca Erken Başla</string>
     <string name="action_stop_eating">Pencereyi Kapat</string>

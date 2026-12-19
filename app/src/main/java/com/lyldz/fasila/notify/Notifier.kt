@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat
 import com.lyldz.fasila.MainActivity
 import com.lyldz.fasila.R
 import com.lyldz.fasila.core.FastingProtocol
+import com.lyldz.fasila.core.LiveProgress
 import com.lyldz.fasila.core.MetabolicPhase
 import com.lyldz.fasila.core.SessionKind
 import com.lyldz.fasila.core.SolarCalculator
@@ -29,6 +30,7 @@ import com.lyldz.fasila.data.AlertSoundMode
 import com.lyldz.fasila.data.FasilaSettings
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.ui.Format
+import com.lyldz.fasila.ui.HomeIntents
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
@@ -230,6 +232,45 @@ object Notifier {
             Format.timeOnly(active.startEpochMs, zone),
             Format.timeOnly(targetMs, zone)
         )
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            val live = runCatching {
+                val segs = LiveProgress.compute(isFasting, active.targetMinutes, elapsedMs)
+                // Sayaç: hedefe kadar geri sayım (oruçta geri sayım ayarı kapalıysa ileri sayım); hedeften sonra +süre.
+                val countDown = !isTargetReached && useCountdown
+                val whenMs = when {
+                    isTargetReached -> targetMs
+                    useCountdown -> targetMs
+                    else -> active.startEpochMs
+                }
+                val endPi = if (isFasting) {
+                    actionBroadcastPi(context, 11, NotificationActionReceiver.ACTION_END_FAST)
+                } else null
+                val startPi = if (!isFasting && !proto.isCircadian) {
+                    actionBroadcastPi(context, 13, NotificationActionReceiver.ACTION_START_FAST)
+                } else null
+                LiveProgressNotification.build(
+                    context = context,
+                    channelId = CHANNEL_ONGOING,
+                    title = title,
+                    text = subtitle,
+                    isFasting = isFasting,
+                    segments = segs,
+                    whenMs = whenMs,
+                    countDown = countDown,
+                    contentIntent = openAppPendingIntent(context, 10),
+                    actions = LiveProgressNotification.Actions(endPi, startPi, phaseDetailPendingIntent(context))
+                )
+            }.getOrNull()
+            if (live != null) {
+                try {
+                    nm.notify(ID_ONGOING, live)
+                } catch (_: SecurityException) {
+                }
+                return
+            }
+            // Üretilemezse aşağıdaki eski yola düşülür.
+        }
 
         val collapsed = buildOngoingRemoteViews(
             context = context,
@@ -518,6 +559,20 @@ object Notifier {
             context,
             requestCode,
             Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+    /** "Faz Detayı": uygulamayı Fazlar ve Geçmiş çekmecesi açık halde açar (onNewIntent + derin bağlantı). */
+    internal fun phaseDetailPendingIntent(context: Context): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            15,
+            Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = android.net.Uri.parse("${HomeIntents.DEEP_LINK_SCHEME}://${HomeIntents.DEEP_LINK_PHASES_HOST}")
+                putExtra(HomeIntents.EXTRA_OPEN_PHASES, true)
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT

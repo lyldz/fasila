@@ -39,7 +39,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -121,6 +123,14 @@ fun HomeScreen(
     val overlays = rememberHomeOverlayState()
     var showDrawer by remember { mutableStateOf(false) }
     var showLocation by remember { mutableStateOf(false) }
+    // Bildirimdeki "Faz Detayı" eylemi / derin bağlantı: çekmeceyi aç.
+    val openPhasesRequest by HomeIntents.openPhases.collectAsStateWithLifecycle()
+    LaunchedEffect(openPhasesRequest) {
+        if (openPhasesRequest) {
+            showDrawer = true
+            HomeIntents.openPhases.value = false
+        }
+    }
 
     val minuteKey = state.nowEpochMs / 60_000L
     val shift = remember(minuteKey) { BurnIn.offsetDp(state.nowEpochMs) }

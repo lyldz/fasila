@@ -3,6 +3,7 @@ package com.lyldz.fasila
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -45,6 +46,7 @@ import com.lyldz.fasila.notify.Notifier
 import com.lyldz.fasila.ui.FasilaBottomBar
 import com.lyldz.fasila.ui.FasilaUiEffect
 import com.lyldz.fasila.ui.FeatureFlags
+import com.lyldz.fasila.ui.HomeIntents
 import com.lyldz.fasila.ui.HistoryScreen
 import com.lyldz.fasila.ui.HomeScreenLegacy
 import com.lyldz.fasila.ui.SubScreen
@@ -66,10 +68,21 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePhasesIntent(intent)
+    }
+
+    private fun handlePhasesIntent(intent: Intent?) {
+        if (HomeIntents.handle(intent)) viewModel.selectTab(MainTab.TIMER)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         viewModel.onSystemSyncRequired = { FasilaApp.syncSystemSurfaces(applicationContext) }
+        if (savedInstanceState == null) handlePhasesIntent(intent)
         val appVersion = readAppVersionName()
 
         setContent {
