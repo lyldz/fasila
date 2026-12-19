@@ -7,6 +7,7 @@ import com.lyldz.fasila.data.FasilaRepository
 import com.lyldz.fasila.data.FasilaSettings
 import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.LocationHelper
+import com.lyldz.fasila.data.LocationRequests
 import com.lyldz.fasila.data.SettingsStore
 import com.lyldz.fasila.notify.AlertScheduler
 import com.lyldz.fasila.notify.Notifier
@@ -63,7 +64,10 @@ class FasilaApp : Application() {
                 if (!settings.onboarded || !settings.useGpsLocation) return@launch
                 if (!LocationHelper.hasLocationPermission(appCtx)) return@launch
 
+                val token = LocationRequests.begin()
                 val resolved = LocationHelper.fetchCurrentLocation(appCtx) ?: return@launch
+                // Beklerken manuel seçim ya da daha yeni bir istek başladıysa bu sonuç eskidir.
+                if (!LocationRequests.isCurrent(token)) return@launch
                 // Geocoder ilçeyi bu sefer çözemediyse (çevrimdışı vb.) 3 saat beklemeden kısa süre sonra tekrar dene.
                 lastAutoLocationMs = if (resolved.districtResolved) nowMs
                 else nowMs - AUTO_LOCATION_MIN_INTERVAL_MS + 5 * 60_000L
@@ -78,9 +82,9 @@ class FasilaApp : Application() {
                 val newName = if (keepOldLabel) settings.cityName else resolved.displayName
                 if (shifted || newName != settings.cityName) {
                     settingsStore.update {
-                        it.applyAutoLocation(resolved, newName)
+                        LocationRequests.commit(token, it) { it.applyAutoLocation(resolved, newName) }
                     }
-                    syncSystemSurfaces(appCtx)
+                    if (LocationRequests.isCurrent(token)) syncSystemSurfaces(appCtx)
                 }
             }
         }

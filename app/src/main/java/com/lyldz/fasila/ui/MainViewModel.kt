@@ -30,6 +30,7 @@ import com.lyldz.fasila.data.FasilaSettings
 import com.lyldz.fasila.data.IntegrityCheckException
 import com.lyldz.fasila.data.LocationHelper
 import com.lyldz.fasila.data.ReleaseInfo
+import com.lyldz.fasila.data.LocationRequests
 import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.SettingsStore
@@ -319,6 +320,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         useGpsLocation: Boolean
     ) {
         gpsRequest?.cancel()
+        LocationRequests.invalidate()
         viewModelScope.launch {
             repo.settingsStore.update { cur ->
                 cur.copy(
@@ -456,6 +458,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectCity(cityName: String) {
         val city = TurkeyCities.findByName(cityName) ?: return
         gpsRequest?.cancel()
+        LocationRequests.invalidate()
         updateSettings {
             it.copy(
                 useGpsLocation = false,
@@ -470,6 +473,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setManualLocation(latitude: Double, longitude: Double) {
         if (!latitude.isFinite() || !longitude.isFinite()) return
         gpsRequest?.cancel()
+        LocationRequests.invalidate()
         updateSettings {
             it.copy(
                 useGpsLocation = false,
@@ -480,19 +484,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** İlk kurulumda şehir listesinden elle seçim: bekleyen GPS isteğini ve izin dönüşünü geçersiz kıl. */
+    fun invalidatePendingGps() {
+        gpsRequest?.cancel()
+        LocationRequests.invalidate()
+    }
+
     fun refreshLocationFromGps(onResolved: ((ResolvedLocation) -> Unit)? = null) {
         gpsRequest?.cancel()
+        val token = LocationRequests.begin()
         gpsRequest = viewModelScope.launch {
             val resolved = LocationHelper.fetchCurrentLocation(getApplication())
+            // Bu istekten sonra manuel seçim ya da başka (otomatik/açık) istek başladıysa sonuç eskidir: sessizce at.
+            if (!LocationRequests.isCurrent(token)) return@launch
             if (resolved != null) {
+                var applied = false
                 repo.settingsStore.update {
-                    it.copy(
-                        useGpsLocation = true,
-                        cityName = resolved.displayName,
-                        latitude = resolved.latitude,
-                        longitude = resolved.longitude
-                    )
+                    LocationRequests.commit(token, it) {
+                        applied = true
+                        it.copy(
+                            useGpsLocation = true,
+                            cityName = resolved.displayName,
+                            latitude = resolved.latitude,
+                            longitude = resolved.longitude
+                        )
+                    }
                 }
+                if (!applied) return@launch
                 notifySync()
                 onResolved?.invoke(resolved)
                 _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_updated, resolved.displayName))
