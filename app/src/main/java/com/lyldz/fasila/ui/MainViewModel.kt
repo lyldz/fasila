@@ -461,6 +461,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Elle enlem/boylam: GPS otomatik güncellemeyi kapatır, yanlış konumda ezilmez. */
+    fun setManualLocation(latitude: Double, longitude: Double) {
+        if (!latitude.isFinite() || !longitude.isFinite()) return
+        updateSettings {
+            it.copy(
+                useGpsLocation = false,
+                cityName = getApplication<Application>().getString(R.string.loc_custom_name),
+                latitude = latitude,
+                longitude = longitude
+            )
+        }
+    }
+
     fun refreshLocationFromGps(onResolved: ((ResolvedLocation) -> Unit)? = null) {
         viewModelScope.launch {
             val resolved = LocationHelper.fetchCurrentLocation(getApplication())
