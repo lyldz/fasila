@@ -180,7 +180,7 @@
     <string name="reset_confirm_title">Ayarlar Sıfırlansın mı?</string>
     <string name="reset_confirm_body">Tüm uygulama ayarları varsayılana döner; oruç geçmişiniz ve mola günleriniz silinmez.</string>
 
-    <string name="about_district_credit">İlçe verisi: GeoNames (geonames.org), CC BY 4.0 · cihazda çevrimdışı çalışır</string>
+    <string name="about_district_credit">İlçe adı, en yakın ilçe merkezine göre yaklaşık bulunur; sınır boylarında komşu ilçe çıkabilir. Veri: GeoNames (geonames.org), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); ADM2 kayıtları işlendi, il adları uygulamadaki yazımla eşlendi. Eşleşme cihazda yapılır, koordinat ağa gitmez. Eşleşme yoksa (ör. yurt dışı) koordinat telefonun adres servisine (Geocoder) gönderilir.</string>
     <string name="pref_version">Sürüm %1$s</string>
     <string name="pref_auto_update">Açılışta güncellemeleri sessizce denetle</string>
     <string name="pref_auto_update_sub">Günde en fazla bir kez yeni sürüm kontrolü yapar</string>
