@@ -269,9 +269,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (protocol.isCircadian) {
                 repo.syncCircadianState()
-                if (!useGpsLocation) {
-                    FasilaApp.refreshCircadianLocationIfPermitted(getApplication(), force = true)
-                }
             }
             notifySync()
         }

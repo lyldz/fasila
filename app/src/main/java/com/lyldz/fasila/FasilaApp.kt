@@ -57,7 +57,8 @@ class FasilaApp : Application() {
             appScope.launch {
                 val settingsStore = SettingsStore(appCtx)
                 val settings = settingsStore.current()
-                if (!settings.onboarded || !settings.protocol.isCircadian) return@launch
+                // Kullanıcı konumu elle seçtiyse (useGpsLocation=false) asla ezme.
+                if (!settings.onboarded || !settings.protocol.isCircadian || !settings.useGpsLocation) return@launch
                 if (!LocationHelper.hasLocationPermission(appCtx)) return@launch
 
                 lastAutoLocationMs = nowMs

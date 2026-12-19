@@ -6,6 +6,12 @@ import com.lyldz.fasila.core.FastingProtocol
 import com.lyldz.fasila.core.SessionKind
 import com.lyldz.fasila.core.SolarCalculator
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.abs
@@ -14,6 +20,20 @@ data class EndFastOutcome(
     val finished: SessionEntity,
     val autoEatingSessionId: Long?
 )
+
+/** Yeniden girişli (reentrant) küresel yazma kilidi: sürece ait tüm FasilaRepository örnekleri için tek kilit. */
+private val repoWriteMutex = Mutex()
+
+private class RepoLockHeld : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<RepoLockHeld>
+}
+
+private suspend fun <T> locked(block: suspend () -> T): T =
+    if (coroutineContext[RepoLockHeld] != null) {
+        block()
+    } else {
+        repoWriteMutex.withLock { withContext(RepoLockHeld()) { block() } }
+    }
 
 class FasilaRepository(
     private val dao: FasilaDao,
@@ -30,7 +50,7 @@ class FasilaRepository(
         startEpochMs: Long = System.currentTimeMillis(),
         source: Int = SessionEntity.SOURCE_APP,
         zoneId: ZoneId = ZoneId.systemDefault()
-    ): SessionEntity {
+    ) = locked<SessionEntity> {
         val settings = settingsStore.current()
         val current = dao.getActiveSession()
         if (current != null) {
@@ -55,7 +75,7 @@ class FasilaRepository(
             source = source
         )
         val id = dao.upsertSession(entity)
-        return entity.copy(id = id)
+        return@locked entity.copy(id = id)
     }
 
     suspend fun endActiveFast(
@@ -72,12 +92,12 @@ class FasilaRepository(
         note: String? = null,
         source: Int = SessionEntity.SOURCE_APP,
         zoneId: ZoneId = ZoneId.systemDefault()
-    ): EndFastOutcome? {
-        val active = dao.getActiveSession() ?: return null
+    ) = locked<EndFastOutcome?> {
+        val active = dao.getActiveSession() ?: return@locked null
         val safeEnd = endEpochMs.coerceAtLeast(active.startEpochMs + 60_000L)
         if (active.phaseType == SessionKind.EATING.name) {
             dao.upsertSession(active.copy(endEpochMs = safeEnd))
-            return null
+            return@locked null
         }
 
         val targetEndMs = active.startEpochMs + active.targetMinutes * 60_000L
@@ -97,7 +117,7 @@ class FasilaRepository(
             if (safeEnd < targetEndMs) {
                 settingsStore.update { it.copy(circadianSkippedUntilMs = targetEndMs) }
             }
-            return EndFastOutcome(finished = finished, autoEatingSessionId = null)
+            return@locked EndFastOutcome(finished = finished, autoEatingSessionId = null)
         }
 
         val settings = settingsStore.current()
@@ -124,11 +144,11 @@ class FasilaRepository(
                 )
             )
         }
-        return EndFastOutcome(finished = finished, autoEatingSessionId = eatId)
+        return@locked EndFastOutcome(finished = finished, autoEatingSessionId = eatId)
     }
 
-    suspend fun undoLastFastEnd(outcome: EndFastOutcome): Boolean {
-        val existing = dao.getSessionById(outcome.finished.id) ?: return false
+    suspend fun undoLastFastEnd(outcome: EndFastOutcome) = locked<Boolean> {
+        val existing = dao.getSessionById(outcome.finished.id) ?: return@locked false
         if (outcome.autoEatingSessionId != null) {
             dao.deleteSession(outcome.autoEatingSessionId)
         }
@@ -143,20 +163,20 @@ class FasilaRepository(
                 completedTarget = false
             )
         )
-        return true
+        return@locked true
     }
 
-    suspend fun stopEatingWindow(endEpochMs: Long = System.currentTimeMillis()) {
-        val active = dao.getActiveSession() ?: return
+    suspend fun stopEatingWindow(endEpochMs: Long = System.currentTimeMillis()) = locked<Unit> {
+        val active = dao.getActiveSession() ?: return@locked
         if (active.phaseType == SessionKind.EATING.name) {
             dao.upsertSession(active.copy(endEpochMs = endEpochMs.coerceAtLeast(active.startEpochMs + 60_000L)))
         }
     }
 
-    suspend fun adjustActiveStart(newStartEpochMs: Long, zoneId: ZoneId = ZoneId.systemDefault()): Boolean {
-        val active = dao.getActiveSession() ?: return false
+    suspend fun adjustActiveStart(newStartEpochMs: Long, zoneId: ZoneId = ZoneId.systemDefault()) = locked<Boolean> {
+        val active = dao.getActiveSession() ?: return@locked false
         val now = System.currentTimeMillis()
-        val validated = FastingEngine.validateRetroactiveStart(newStartEpochMs, now) ?: return false
+        val validated = FastingEngine.validateRetroactiveStart(newStartEpochMs, now) ?: return@locked false
         val settings = settingsStore.current()
         val proto = FastingProtocol.fromId(active.protocolId)
         val newTarget = if (active.phaseType == SessionKind.FASTING.name) {
@@ -173,15 +193,15 @@ class FasilaRepository(
             active.targetMinutes
         }
         dao.upsertSession(active.copy(startEpochMs = validated, targetMinutes = newTarget))
-        return true
+        return@locked true
     }
 
-    suspend fun extendActiveTarget(extraMinutes: Int): Boolean {
-        val active = dao.getActiveSession() ?: return false
+    suspend fun extendActiveTarget(extraMinutes: Int) = locked<Boolean> {
+        val active = dao.getActiveSession() ?: return@locked false
         val addMin = extraMinutes.coerceIn(5, 240)
         val updated = active.copy(targetMinutes = (active.targetMinutes + addMin).coerceAtMost(168 * 60))
         dao.upsertSession(updated)
-        return true
+        return@locked true
     }
 
     suspend fun switchProtocol(
@@ -190,7 +210,7 @@ class FasilaRepository(
         customEatHours: Int? = null,
         applyToCurrent: Boolean = false,
         zoneId: ZoneId = ZoneId.systemDefault()
-    ) {
+    ) = locked<Unit> {
         settingsStore.update { cur ->
             cur.copy(
                 protocolId = protocol.id,
@@ -206,16 +226,16 @@ class FasilaRepository(
                 dao.upsertSession(active.copy(endEpochMs = nowMs.coerceAtLeast(active.startEpochMs + 60_000L)))
             }
             syncCircadianState(zoneId = zoneId)
-            return
+            return@locked
         }
 
-        val active = dao.getActiveSession() ?: return
+        val active = dao.getActiveSession() ?: return@locked
         if (!applyToCurrent) {
             if (active.protocolId == FastingProtocol.CIRCADIAN.id && active.phaseType == SessionKind.EATING.name) {
                 val nowMs = System.currentTimeMillis()
                 dao.upsertSession(active.copy(endEpochMs = nowMs.coerceAtLeast(active.startEpochMs + 60_000L)))
             }
-            return
+            return@locked
         }
         val settings = settingsStore.current()
         val newTarget = if (active.phaseType == SessionKind.FASTING.name) {
@@ -249,9 +269,9 @@ class FasilaRepository(
     suspend fun syncCircadianState(
         nowEpochMs: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault()
-    ): Boolean {
+    ) = locked<Boolean> {
         var settings = settingsStore.current()
-        if (!settings.onboarded || !settings.protocol.isCircadian) return false
+        if (!settings.onboarded || !settings.protocol.isCircadian) return@locked false
 
         if (settings.circadianSkippedUntilMs > 0L && nowEpochMs >= settings.circadianSkippedUntilMs) {
             settingsStore.update { it.copy(circadianSkippedUntilMs = 0L) }
@@ -274,7 +294,7 @@ class FasilaRepository(
 
         if (active != null) {
             if (active.protocolId != FastingProtocol.CIRCADIAN.id) {
-                return false
+                return@locked false
             }
             val targetEndMs = active.startEpochMs + active.targetMinutes * 60_000L
             if (nowEpochMs >= targetEndMs) {
@@ -288,17 +308,17 @@ class FasilaRepository(
             } else {
                 if (isRestToday && active.phaseType == SessionKind.FASTING.name) {
                     dao.deleteSession(active.id)
-                    return true
+                    return@locked true
                 }
                 val samePhase = (active.phaseType == SessionKind.FASTING.name) == sched.isCurrentlyFastingWindow
                 if (samePhase) {
                     val expectedMin = ((sched.windowEndMs - active.startEpochMs) / 60_000L).toInt().coerceIn(60, 24 * 60)
                     if (abs(expectedMin - active.targetMinutes) > 1) {
                         dao.upsertSession(active.copy(targetMinutes = expectedMin))
-                        return true
+                        return@locked true
                     }
                 }
-                return false
+                return@locked false
             }
         }
 
@@ -306,7 +326,7 @@ class FasilaRepository(
             val targetMin = ((sched.windowEndMs - sched.windowStartMs) / 60_000L).toInt().coerceIn(60, 24 * 60)
             if (sched.isCurrentlyFastingWindow) {
                 if (isRestToday || nowEpochMs < settings.circadianSkippedUntilMs) {
-                    return changed
+                    return@locked changed
                 }
                 dao.upsertSession(
                     SessionEntity(
@@ -335,7 +355,7 @@ class FasilaRepository(
                 changed = true
             }
         }
-        return changed
+        return@locked changed
     }
 
     suspend fun addManualPastFast(
@@ -345,7 +365,7 @@ class FasilaRepository(
         targetMinutes: Int,
         mood: FastingMood? = null,
         note: String? = null
-    ) {
+    ) = locked<Unit> {
         val safeEnd = endEpochMs.coerceAtLeast(startEpochMs + 30 * 60_000L)
         val reached = (safeEnd - startEpochMs) >= targetMinutes * 60_000L
         dao.upsertSession(
@@ -369,8 +389,8 @@ class FasilaRepository(
         endEpochMs: Long,
         mood: FastingMood? = null,
         note: String? = null
-    ) {
-        val existing = dao.getSessionById(id) ?: return
+    ) = locked<Unit> {
+        val existing = dao.getSessionById(id) ?: return@locked
         val safeEnd = endEpochMs.coerceAtLeast(startEpochMs + 60_000L)
         val reached = (safeEnd - startEpochMs) >= existing.targetMinutes * 60_000L
         dao.upsertSession(
@@ -384,11 +404,11 @@ class FasilaRepository(
         )
     }
 
-    suspend fun deletePastFast(id: Long) {
+    suspend fun deletePastFast(id: Long) = locked<Unit> {
         dao.deleteSession(id)
     }
 
-    suspend fun toggleRestDay(epochDay: Long, isRest: Boolean, note: String? = null) {
+    suspend fun toggleRestDay(epochDay: Long, isRest: Boolean, note: String? = null) = locked<Unit> {
         if (isRest) {
             dao.upsertRestDay(
                 RestDayEntity(
@@ -427,10 +447,10 @@ class FasilaRepository(
         return Backup.exportJson(settings, sessions, restDays)
     }
 
-    suspend fun importBackupJson(raw: String): Boolean {
-        val payload = Backup.importJson(raw) ?: return false
+    suspend fun importBackupJson(raw: String) = locked<Boolean> {
+        val payload = Backup.importJson(raw) ?: return@locked false
         dao.replaceAll(payload.sessions, payload.restDays)
         settingsStore.replace(payload.settings)
-        return true
+        return@locked true
     }
 }
