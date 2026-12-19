@@ -25,6 +25,19 @@ data class CircadianSchedule(
     val todaySunsetMs: Long
 )
 
+enum class TwilightKind(val zenithDeg: Double) {
+    CIVIL(96.0),
+    NAUTICAL(102.0),
+    ASTRONOMICAL(108.0)
+}
+
+data class TwilightTimes(
+    val date: LocalDate,
+    val kind: TwilightKind,
+    val dawnEpochMs: Long?,
+    val duskEpochMs: Long?
+)
+
 /**
  * NOAA güneş konumu formülleriyle tamamen çevrimdışı gün doğumu / gün batımı hesaplayıcı.
  */
@@ -178,61 +191,126 @@ object SolarCalculator {
         return tomorrowSunset.coerceAtLeast(startEpochMs + 6 * 3_600_000L)
     }
 
+    private data class SunPos(val declRad: Double, val eqOfTimeMin: Double)
+
+    /** NOAA: Julian günü için güneşin eğimi (rad) ve zaman denklemi (dakika). */
+    private fun sunPosition(jd: Double): SunPos {
+        val jc = (jd - 2451545.0) / 36525.0
+
+        val geomMeanLong = normalizeDeg(280.46646 + jc * (36000.76983 + jc * 0.0003032))
+        val geomMeanAnom = 357.52911 + jc * (35999.05029 - 0.0001537 * jc)
+        val eccent = 0.016708634 - jc * (0.000042037 + 0.0000001267 * jc)
+
+        val mRad = Math.toRadians(geomMeanAnom)
+        val eqCtr = sin(mRad) * (1.914602 - jc * (0.004817 + 0.000014 * jc)) +
+            sin(2.0 * mRad) * (0.019993 - 0.000101 * jc) +
+            sin(3.0 * mRad) * 0.000289
+
+        val sunTrueLong = geomMeanLong + eqCtr
+        val omega = 125.04 - 1934.136 * jc
+        val sunAppLong = sunTrueLong - 0.00569 - 0.00478 * sin(Math.toRadians(omega))
+
+        val meanObliq = 23.0 + (26.0 + (21.448 - jc * (46.8150 + jc * (0.00059 - jc * 0.001813))) / 60.0) / 60.0
+        val obliqCorr = meanObliq + 0.00256 * cos(Math.toRadians(omega))
+        val declinRad = kotlin.math.asin(sin(Math.toRadians(obliqCorr)) * sin(Math.toRadians(sunAppLong)))
+
+        val y = tan(Math.toRadians(obliqCorr / 2.0)).pow(2)
+        val l0Rad = Math.toRadians(geomMeanLong)
+        val eqOfTime = 4.0 * Math.toDegrees(
+            y * sin(2.0 * l0Rad) -
+                2.0 * eccent * sin(mRad) +
+                4.0 * eccent * y * sin(mRad) * cos(2.0 * l0Rad) -
+                0.5 * y * y * sin(4.0 * l0Rad) -
+                1.25 * eccent * eccent * sin(2.0 * mRad)
+        )
+        return SunPos(declinRad, eqOfTime)
+    }
+
     private fun computeEventMs(
         utcDate: LocalDate,
         lat: Double,
         lon: Double,
-        isSunrise: Boolean
+        isSunrise: Boolean,
+        zenithDeg: Double = ZENITH_DEG
     ): Long? {
         val jd0 = utcDate.toEpochDay() + 2440587.5
         var utcMinutes = if (isSunrise) 360.0 - 4.0 * lon else 1080.0 - 4.0 * lon
 
         repeat(2) {
-            val jd = jd0 + utcMinutes / 1440.0
-            val jc = (jd - 2451545.0) / 36525.0
-
-            val geomMeanLong = normalizeDeg(280.46646 + jc * (36000.76983 + jc * 0.0003032))
-            val geomMeanAnom = 357.52911 + jc * (35999.05029 - 0.0001537 * jc)
-            val eccent = 0.016708634 - jc * (0.000042037 + 0.0000001267 * jc)
-
-            val mRad = Math.toRadians(geomMeanAnom)
-            val eqCtr = sin(mRad) * (1.914602 - jc * (0.004817 + 0.000014 * jc)) +
-                sin(2.0 * mRad) * (0.019993 - 0.000101 * jc) +
-                sin(3.0 * mRad) * 0.000289
-
-            val sunTrueLong = geomMeanLong + eqCtr
-            val omega = 125.04 - 1934.136 * jc
-            val sunAppLong = sunTrueLong - 0.00569 - 0.00478 * sin(Math.toRadians(omega))
-
-            val meanObliq = 23.0 + (26.0 + (21.448 - jc * (46.8150 + jc * (0.00059 - jc * 0.001813))) / 60.0) / 60.0
-            val obliqCorr = meanObliq + 0.00256 * cos(Math.toRadians(omega))
-            val declinRad = kotlin.math.asin(sin(Math.toRadians(obliqCorr)) * sin(Math.toRadians(sunAppLong)))
-
-            val y = tan(Math.toRadians(obliqCorr / 2.0)).pow(2)
-            val l0Rad = Math.toRadians(geomMeanLong)
-            val eqOfTime = 4.0 * Math.toDegrees(
-                y * sin(2.0 * l0Rad) -
-                    2.0 * eccent * sin(mRad) +
-                    4.0 * eccent * y * sin(mRad) * cos(2.0 * l0Rad) -
-                    0.5 * y * y * sin(4.0 * l0Rad) -
-                    1.25 * eccent * eccent * sin(2.0 * mRad)
-            )
-
+            val pos = sunPosition(jd0 + utcMinutes / 1440.0)
             val latRad = Math.toRadians(lat)
-            val cosHa = (cos(Math.toRadians(ZENITH_DEG)) / (cos(latRad) * cos(declinRad))) -
-                tan(latRad) * tan(declinRad)
+            val cosHa = (cos(Math.toRadians(zenithDeg)) / (cos(latRad) * cos(pos.declRad))) -
+                tan(latRad) * tan(pos.declRad)
 
             if (cosHa > 1.0 || cosHa < -1.0 || cosHa.isNaN()) {
                 return null
             }
 
             val haDeg = Math.toDegrees(acos(cosHa))
-            val solarNoonMin = 720.0 - 4.0 * lon - eqOfTime
+            val solarNoonMin = 720.0 - 4.0 * lon - pos.eqOfTimeMin
             utcMinutes = if (isSunrise) solarNoonMin - 4.0 * haDeg else solarNoonMin + 4.0 * haDeg
         }
 
         val utcMidnightMs = utcDate.toEpochDay() * 86_400_000L
         return utcMidnightMs + (utcMinutes * 60_000.0).roundToLong()
+    }
+
+    private fun computeSolarNoonMs(utcDate: LocalDate, lon: Double): Long {
+        val jd0 = utcDate.toEpochDay() + 2440587.5
+        var utcMinutes = 720.0 - 4.0 * lon
+        repeat(2) {
+            val pos = sunPosition(jd0 + utcMinutes / 1440.0)
+            utcMinutes = 720.0 - 4.0 * lon - pos.eqOfTimeMin
+        }
+        return utcDate.toEpochDay() * 86_400_000L + (utcMinutes * 60_000.0).roundToLong()
+    }
+
+    /** [-1, 0, +1] gün tarayıp yerel tarihi [date] olan ilk anı seçer. */
+    private fun pickForLocalDate(date: LocalDate, zoneId: ZoneId, compute: (LocalDate) -> Long?): Long? {
+        for (offset in -1L..1L) {
+            val ms = compute(date.plusDays(offset)) ?: continue
+            if (Instant.ofEpochMilli(ms).atZone(zoneId).toLocalDate() == date) return ms
+        }
+        return null
+    }
+
+    /** Güneş öğlesi (güneşin meridyenden geçtiği an); her enlemde tanımlıdır. */
+    fun solarNoonMs(date: LocalDate, longitude: Double, zoneId: ZoneId): Long {
+        val lon = longitude.coerceIn(-180.0, 180.0)
+        return pickForLocalDate(date, zoneId) { computeSolarNoonMs(it, lon) }
+            ?: computeSolarNoonMs(date, lon)
+    }
+
+    /**
+     * Alacakaranlık başlangıcı/bitişi. Güneş o eşiğe inmiyorsa (beyaz geceler, kutup)
+     * ilgili uç `null` döner.
+     */
+    fun twilight(
+        date: LocalDate,
+        latitude: Double,
+        longitude: Double,
+        zoneId: ZoneId,
+        kind: TwilightKind
+    ): TwilightTimes {
+        val lat = latitude.coerceIn(-89.9, 89.9)
+        val lon = longitude.coerceIn(-180.0, 180.0)
+        val dawn = pickForLocalDate(date, zoneId) { computeEventMs(it, lat, lon, true, kind.zenithDeg) }
+        val dusk = pickForLocalDate(date, zoneId) { computeEventMs(it, lat, lon, false, kind.zenithDeg) }
+        return TwilightTimes(date, kind, dawn, dusk)
+    }
+
+    /** Anlık güneş yüksekliği (derece, geometrik; kırılma düzeltmesi yok). */
+    fun solarElevationDeg(epochMs: Long, latitude: Double, longitude: Double): Double {
+        val lat = latitude.coerceIn(-89.9, 89.9)
+        val lon = longitude.coerceIn(-180.0, 180.0)
+        val jd = epochMs / 86_400_000.0 + 2440587.5
+        val pos = sunPosition(jd)
+        val minuteOfDayUtc = ((epochMs % 86_400_000L) + 86_400_000L) % 86_400_000L / 60_000.0
+        val trueSolarTime = (minuteOfDayUtc + pos.eqOfTimeMin + 4.0 * lon).mod(1440.0)
+        val haRad = Math.toRadians(trueSolarTime / 4.0 - 180.0)
+        val latRad = Math.toRadians(lat)
+        val sinElev = sin(latRad) * sin(pos.declRad) + cos(latRad) * cos(pos.declRad) * cos(haRad)
+        return Math.toDegrees(kotlin.math.asin(sinElev.coerceIn(-1.0, 1.0)))
     }
 
     private fun normalizeDeg(deg: Double): Double {
