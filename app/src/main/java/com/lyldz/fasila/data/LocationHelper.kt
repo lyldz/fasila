@@ -64,7 +64,7 @@ object LocationHelper {
         return when {
             cleanProvince.isNotEmpty() && cleanDistrict.isNotEmpty() &&
                 !cleanProvince.equals(cleanDistrict, ignoreCase = true) ->
-                "$cleanProvince · $cleanDistrict".take(64)
+                "$cleanDistrict, $cleanProvince".take(64)
             cleanProvince.isNotEmpty() -> cleanProvince.take(64)
             cleanDistrict.isNotEmpty() -> cleanDistrict.take(64)
             else -> fallbackCity.trim().take(64)
@@ -72,7 +72,7 @@ object LocationHelper {
     }
 
     /**
-     * Birden çok Geocoder sonucundan "İl · İlçe" etiketi üretir. Türkiye'de ilçe `subAdminArea`'dır,
+     * Birden çok Geocoder sonucundan "İlçe, İl" etiketi üretir. Türkiye'de ilçe `subAdminArea`'dır,
      * yoksa il'den farklı `locality` kullanılır. Mahalle (`subLocality`) bilinçli olarak kullanılmaz.
      * İlçe bulunamazsa ikinci değer false olur ve etiket yalnızca il (veya yedek şehir) olur.
      */

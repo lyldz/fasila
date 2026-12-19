@@ -248,8 +248,6 @@
     <string name="msg_location_failed">Konum alınamadı; şehir seçimini kullanabilirsiniz.</string>
     <string name="msg_test_alert_sent">Tam ekran geçiş bildirimi tetiklendi.</string>
     <!-- Yeni OLED ana ekran -->
-    <string name="home_location_gps">GPS · %1$s</string>
-    <string name="home_location_manual">Konum · %1$s</string>
     <string name="home_end_at_progress">Bitiş %1$s · %%%2$d</string>
     <string name="home_status_fasting_group">ORUÇ · %1$s</string>
     <string name="home_sunrise">Doğuş</string>

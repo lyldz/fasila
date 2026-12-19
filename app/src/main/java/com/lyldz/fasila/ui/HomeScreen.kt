@@ -306,14 +306,11 @@ private fun TopBar(
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        val label = if (settings.useGpsLocation) {
-            stringResource(R.string.home_location_gps, settings.cityName)
-        } else {
-            stringResource(R.string.home_location_manual, settings.cityName)
-        }
+        val label = settings.cityName
+        // Kapsül kalan genişliğin tamamını kullanabilsin (eskiden Spacer ile yarı yarıya paylaşılıp "Konum · …" diye kesiliyordu).
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
         Row(
             modifier = Modifier
-                .weight(1f, fill = false)
                 .clip(RoundedCornerShape(24.dp))
                 .border(1.dp, tk.outline, RoundedCornerShape(24.dp))
                 .background(tk.surface)
@@ -332,7 +329,8 @@ private fun TopBar(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.weight(1f))
+        }
+        Spacer(Modifier.width(8.dp))
         val themeCd = stringResource(R.string.home_toggle_theme)
         Box(
             modifier = Modifier
@@ -374,13 +372,25 @@ private fun TopBar(
 
 @Composable
 private fun Crescent(color: Color, modifier: Modifier) {
+    // İki daireden (dış r, iç 0.85r, merkezleri 0.55r arayla) oluşan simetrik hilal; Path.combine kullanılmaz.
     Canvas(modifier = modifier) {
         val r = size.minDimension / 2f
-        val full = Path().apply { addOval(Rect(Offset(size.width / 2f - r, size.height / 2f - r), r)) }
-        val cut = Path().apply {
-            addOval(Rect(Offset(size.width / 2f + r * 0.35f, size.height / 2f - r * 0.2f), r * 0.85f))
+        val d = 0.55f
+        val rho = 0.85f
+        val tipX = (d * d + 1f - rho * rho) / (2f * d)
+        val tipY = kotlin.math.sqrt(1f - tipX * tipX)
+        val outerStart = Math.toDegrees(kotlin.math.atan2(-tipY, tipX).toDouble()).toFloat()
+        val innerStart = Math.toDegrees(kotlin.math.atan2(tipY, tipX - d).toDouble()).toFloat()
+        val innerEnd = Math.toDegrees(kotlin.math.atan2(-tipY, tipX - d).toDouble()).toFloat() + 360f
+        // Şeklin yatay sınır kutusunu (x: -1 … tipX) ortala.
+        val cx = size.width / 2f + r * (1f - tipX) / 2f
+        val cy = size.height / 2f
+        val path = Path().apply {
+            arcTo(Rect(Offset(cx, cy), r), outerStart, -(360f - 2f * kotlin.math.abs(outerStart)), true)
+            arcTo(Rect(Offset(cx + d * r, cy), rho * r), innerStart, innerEnd - innerStart, false)
+            close()
         }
-        drawPath(Path.combine(PathOperation.Difference, full, cut), color)
+        drawPath(path, color)
     }
 }
 

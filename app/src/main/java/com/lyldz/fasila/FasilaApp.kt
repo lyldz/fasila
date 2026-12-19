@@ -72,7 +72,7 @@ class FasilaApp : Application() {
                     resolved.longitude
                 )
                 // Yer değişmedi ve şimdi yalnızca il çözüldüyse, eski (ilçeli) etiketi il adıyla ezme.
-                val keepOldLabel = !shifted && !resolved.districtResolved && settings.cityName.contains(" · ")
+                val keepOldLabel = !shifted && !resolved.districtResolved && settings.cityName.contains(", ")
                 val newName = if (keepOldLabel) settings.cityName else resolved.displayName
                 if (shifted || newName != settings.cityName) {
                     settingsStore.update {

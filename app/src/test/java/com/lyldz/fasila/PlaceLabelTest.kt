@@ -9,13 +9,13 @@ class PlaceLabelTest {
     @Test
     fun subAdminAreaBecomesDistrict() {
         val r = LocationHelper.labelFromParts(listOf(AddressParts("Konya", "Ilgın", null)), "Konya")
-        assertEquals("Konya · Ilgın" to true, r)
+        assertEquals("Ilgın, Konya" to true, r)
     }
 
     @Test
     fun localityUsedWhenSubAdminMissing() {
         val r = LocationHelper.labelFromParts(listOf(AddressParts("Konya", null, "Ilgın")), "Konya")
-        assertEquals("Konya · Ilgın" to true, r)
+        assertEquals("Ilgın, Konya" to true, r)
     }
 
     @Test
@@ -24,7 +24,7 @@ class PlaceLabelTest {
             listOf(AddressParts("Konya", null, null), AddressParts("Konya", "Ilgın İlçesi", null)),
             "Konya"
         )
-        assertEquals("Konya · Ilgın" to true, r)
+        assertEquals("Ilgın, Konya" to true, r)
     }
 
     @Test

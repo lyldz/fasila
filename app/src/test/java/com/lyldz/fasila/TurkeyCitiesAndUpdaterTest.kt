@@ -28,7 +28,7 @@ class TurkeyCitiesAndUpdaterTest {
     @Test
     fun locationPlaceFormatterBuildsProvinceAndDistrictCleanly() {
         assertEquals(
-            "Konya · Ilgın",
+            "Ilgın, Konya",
             LocationHelper.formatPlaceLabel("Konya İli", "Ilgın İlçesi", "Konya")
         )
         assertEquals(
