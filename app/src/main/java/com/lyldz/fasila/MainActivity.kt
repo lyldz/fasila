@@ -386,6 +386,6 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             packageManager.getPackageInfo(packageName, 0)
         }
-        info.versionName ?: "0.3.0"
-    }.getOrDefault("0.3.0")
+        info.versionName ?: "0.4.0"
+    }.getOrDefault("0.4.0")
 }
