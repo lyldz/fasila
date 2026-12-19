@@ -39,6 +39,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lyldz.fasila.data.Backup
 import com.lyldz.fasila.data.LocationHelper
+import com.lyldz.fasila.data.LocationRequests
 import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.ThemeMode
 import com.lyldz.fasila.data.Updater
@@ -108,6 +109,8 @@ class MainActivity : ComponentActivity() {
                 val snackbarHostState = remember { SnackbarHostState() }
                 var pendingExportJson by remember { mutableStateOf<String?>(null) }
                 var pendingLocationCallback by remember { mutableStateOf<((ResolvedLocation) -> Unit)?>(null) }
+                // İzin penceresi açılırken alınan numara; beklerken manuel seçim yapılırsa eskir ve dönüş yok sayılır.
+                var pendingLocationToken by remember { mutableStateOf<Long?>(null) }
 
                 val exportLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.CreateDocument("application/json")
@@ -148,8 +151,10 @@ class MainActivity : ComponentActivity() {
                     val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                         grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
                     val cb = pendingLocationCallback
+                    val permToken = pendingLocationToken
                     pendingLocationCallback = null
-                    if (granted) {
+                    pendingLocationToken = null
+                    if (granted && permToken != null && LocationRequests.isCurrent(permToken)) {
                         viewModel.refreshLocationFromGps(cb)
                     }
                 }
@@ -221,6 +226,7 @@ class MainActivity : ComponentActivity() {
                         viewModel.refreshLocationFromGps(onResolved)
                     } else {
                         pendingLocationCallback = onResolved
+                        pendingLocationToken = LocationRequests.begin()
                         locationPermLauncher.launch(
                             arrayOf(
                                 Manifest.permission.ACCESS_FINE_LOCATION,
@@ -271,6 +277,11 @@ class MainActivity : ComponentActivity() {
                             OnboardingScreen(
                                 onRequestPermissions = requestNotifPermission,
                                 onRequestGpsLocation = requestGpsOrRefresh,
+                                onManualLocationChosen = {
+                                    pendingLocationCallback = null
+                                    pendingLocationToken = null
+                                    viewModel.invalidatePendingGps()
+                                },
                                 onComplete = { proto, cFast, cEat, cityName, lat, lon, useGps ->
                                     viewModel.completeOnboarding(
                                         protocol = proto,
