@@ -2,6 +2,7 @@ package com.lyldz.fasila.ui
 
 import android.app.Application
 import android.content.Intent
+import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
@@ -20,6 +21,7 @@ import com.lyldz.fasila.core.FastingStats
 import com.lyldz.fasila.core.SessionKind
 import com.lyldz.fasila.core.SolarCalculator
 import com.lyldz.fasila.core.StatsCalculator
+import com.lyldz.fasila.core.TimeEngine
 import com.lyldz.fasila.core.TurkeyCities
 import com.lyldz.fasila.data.EndFastOutcome
 import com.lyldz.fasila.data.FasilaDatabase
@@ -28,10 +30,12 @@ import com.lyldz.fasila.data.FasilaSettings
 import com.lyldz.fasila.data.IntegrityCheckException
 import com.lyldz.fasila.data.LocationHelper
 import com.lyldz.fasila.data.ReleaseInfo
+import com.lyldz.fasila.data.LocationRequests
 import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.SettingsStore
 import com.lyldz.fasila.data.Updater
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -39,7 +43,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -102,12 +108,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _effects = Channel<FasilaUiEffect>(Channel.BUFFERED)
     val effects: Flow<FasilaUiEffect> = _effects.receiveAsFlow()
 
+    /** Saniye sınırına hizalı ticker; yalnızca arayüz abone iken çalışır (WhileSubscribed). */
     private val tickerFlow: Flow<Long> = flow {
         while (true) {
-            emit(System.currentTimeMillis())
-            delay(1000L)
+            val now = System.currentTimeMillis()
+            emit(now)
+            delay(TimeEngine.delayToNextSecond(now))
         }
     }
+
+    /** Dakikada bir tıklar; gün değişimini yakalamak için (istatistik tick'ten bağımsız). */
+    private val dayFlow: Flow<LocalDate> = flow {
+        while (true) {
+            val now = System.currentTimeMillis()
+            emit(Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate())
+            delay(TimeEngine.delayToNextMinute(now))
+        }
+    }.distinctUntilChanged()
+
+    private var lastWallMs: Long = 0L
+    private var lastElapsedRealtimeMs: Long = 0L
 
     var onSystemSyncRequired: (() -> Unit)? = null
 
@@ -125,74 +145,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private data class CoreSnapshotInput(
+    private data class DataInput(
         val settings: FasilaSettings,
         val active: SessionEntity?,
         val fasts: List<SessionEntity>,
-        val restDays: Set<Long>,
-        val nowMs: Long
+        val restDays: Set<Long>
     )
 
-    private val baseFlow = combine(
+    /** Saniyede değişmeyen, pahalı hesaplar: istatistik, ısı haritası. Yalnızca veri/gün değişince yenilenir. */
+    private data class StaticPart(
+        val data: DataInput,
+        val tab: MainTab,
+        val month: YearMonth,
+        val update: UpdateUiState,
+        val today: LocalDate,
+        val stats: FastingStats,
+        val heatmap: Map<LocalDate, DayHeatStatus>
+    )
+
+    private val dataFlow = combine(
         repo.settingsFlow,
         repo.activeSessionFlow,
         repo.completedFastsFlow,
-        repo.restDaysFlow,
-        tickerFlow
-    ) { settings, active, fasts, restDays, nowMs ->
-        CoreSnapshotInput(
-            settings = settings,
-            active = active,
-            fasts = fasts,
-            restDays = restDays.map { it.epochDay }.toSet(),
-            nowMs = nowMs
-        )
+        repo.restDaysFlow
+    ) { settings, active, fasts, restDays ->
+        DataInput(settings, active, fasts, restDays.map { it.epochDay }.toSet())
     }
 
-    val state: StateFlow<FasilaUiState> = combine(
-        baseFlow,
+    private val staticFlow: Flow<StaticPart> = combine(
+        dataFlow,
         selectedTab,
         selectedMonth,
-        updateState
-    ) { core, tab, month, upd ->
+        updateState,
+        dayFlow
+    ) { data, tab, month, upd, today ->
         val zone = ZoneId.systemDefault()
-        val today = Instant.ofEpochMilli(core.nowMs).atZone(zone).toLocalDate()
-        if (core.settings.onboarded && core.settings.protocol.isCircadian) {
-            val isRestToday = core.restDays.contains(today.toEpochDay())
-            val needsRollover = core.active != null &&
-                core.active.protocolId == FastingProtocol.CIRCADIAN.id &&
-                core.nowMs >= core.active.startEpochMs + core.active.targetMinutes * 60_000L
-            val needsInitialStart = core.active == null &&
-                !isRestToday &&
-                core.nowMs >= core.settings.circadianSkippedUntilMs
-            if ((needsRollover || needsInitialStart) && core.nowMs - lastTickerSyncMs > 5_000L) {
-                lastTickerSyncMs = core.nowMs
-                viewModelScope.launch {
-                    if (repo.syncCircadianState(core.nowMs, zone)) {
-                        notifySync()
-                    }
-                }
-            }
-        }
-        val activeState = core.active?.let { entity ->
-            ActiveSessionState(
-                id = entity.id,
-                kind = if (entity.phaseType == SessionKind.EATING.name) SessionKind.EATING else SessionKind.FASTING,
-                protocolId = entity.protocolId,
-                startEpochMs = entity.startEpochMs,
-                targetMinutes = entity.targetMinutes
-            )
-        }
-        val timerSnap = FastingEngine.snapshot(activeState, core.settings.protocol, core.nowMs)
-        val circadian = SolarCalculator.scheduleAt(
-            nowEpochMs = core.nowMs,
-            latitude = core.settings.latitude,
-            longitude = core.settings.longitude,
-            zoneId = zone,
-            sunsetOffsetMin = core.settings.sunsetOffsetMin,
-            sunriseOffsetMin = core.settings.sunriseOffsetMin
-        )
-        val records = core.fasts.mapNotNull { entity ->
+        val records = data.fasts.mapNotNull { entity ->
             val end = entity.endEpochMs ?: return@mapNotNull null
             CompletedFastRecord(
                 id = entity.id,
@@ -202,40 +190,117 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 protocolId = entity.protocolId
             )
         }
-        val stats = StatsCalculator.calculate(
-            records = records,
-            restEpochDays = core.restDays,
-            rule = core.settings.streakRule,
-            today = today,
-            zoneId = zone
-        )
-        val heatmap = StatsCalculator.monthlyHeatmap(
+        StaticPart(
+            data = data,
+            tab = tab,
             month = month,
-            records = records,
-            restEpochDays = core.restDays,
-            rule = core.settings.streakRule,
-            zoneId = zone
+            update = upd,
+            today = today,
+            stats = StatsCalculator.calculate(
+                records = records,
+                restEpochDays = data.restDays,
+                rule = data.settings.streakRule,
+                today = today,
+                zoneId = zone
+            ),
+            heatmap = StatsCalculator.monthlyHeatmap(
+                month = month,
+                records = records,
+                restEpochDays = data.restDays,
+                rule = data.settings.streakRule,
+                zoneId = zone
+            )
         )
+    }
+
+    private var cachedScheduleKey: List<Any?>? = null
+    private var cachedSchedule: CircadianSchedule? = null
+
+    private fun scheduleFor(nowMs: Long, settings: FasilaSettings, zone: ZoneId): CircadianSchedule {
+        val key = listOf(
+            nowMs / 60_000L, settings.latitude, settings.longitude,
+            settings.sunsetOffsetMin, settings.sunriseOffsetMin, zone.id
+        )
+        val hit = cachedSchedule
+        if (hit != null && key == cachedScheduleKey) return hit
+        return SolarCalculator.scheduleAt(
+            nowEpochMs = nowMs,
+            latitude = settings.latitude,
+            longitude = settings.longitude,
+            zoneId = zone,
+            sunsetOffsetMin = settings.sunsetOffsetMin,
+            sunriseOffsetMin = settings.sunriseOffsetMin
+        ).also {
+            cachedSchedule = it
+            cachedScheduleKey = key
+        }
+    }
+
+    val state: StateFlow<FasilaUiState> = combine(staticFlow, tickerFlow) { st, nowMs ->
+        val zone = ZoneId.systemDefault()
+        val data = st.data
+        val activeState = data.active?.let { entity ->
+            ActiveSessionState(
+                id = entity.id,
+                kind = if (entity.phaseType == SessionKind.EATING.name) SessionKind.EATING else SessionKind.FASTING,
+                protocolId = entity.protocolId,
+                startEpochMs = entity.startEpochMs,
+                targetMinutes = entity.targetMinutes
+            )
+        }
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
         FasilaUiState(
-            selectedTab = tab,
-            settings = core.settings,
-            activeSession = core.active,
-            timerSnapshot = timerSnap,
-            circadianSchedule = circadian,
-            stats = stats,
-            completedFasts = core.fasts,
-            restEpochDays = core.restDays,
-            isTodayRestDay = core.restDays.contains(today.toEpochDay()),
-            selectedMonth = month,
-            monthlyHeatmap = heatmap,
-            nowEpochMs = core.nowMs,
-            updateState = upd
+            selectedTab = st.tab,
+            settings = data.settings,
+            activeSession = data.active,
+            timerSnapshot = FastingEngine.snapshot(activeState, data.settings.protocol, nowMs),
+            circadianSchedule = scheduleFor(nowMs, data.settings, zone),
+            stats = st.stats,
+            completedFasts = data.fasts,
+            restEpochDays = data.restDays,
+            isTodayRestDay = data.restDays.contains(today.toEpochDay()),
+            selectedMonth = st.month,
+            monthlyHeatmap = st.heatmap,
+            nowEpochMs = nowMs,
+            updateState = st.update
         )
+    }.onEach { ui ->
+        guardClockAndRollover(ui)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = FasilaUiState()
     )
+
+    /** Duvar saati sıçramasını yakalar ve sirkadiyen pencere geçişlerini (gerekirse) tetikler. */
+    private fun guardClockAndRollover(ui: FasilaUiState) {
+        val nowMs = ui.nowEpochMs
+        val mono = SystemClock.elapsedRealtime()
+        if (lastWallMs != 0L) {
+            val jump = TimeEngine.wallClockJumpMs(lastWallMs, lastElapsedRealtimeMs, nowMs, mono)
+            if (jump != 0L) notifySync()
+        }
+        lastWallMs = nowMs
+        lastElapsedRealtimeMs = mono
+
+        val settings = ui.settings
+        if (!settings.onboarded || !settings.protocol.isCircadian) return
+        val active = ui.activeSession
+        val needsRollover = active != null &&
+            active.protocolId == FastingProtocol.CIRCADIAN.id &&
+            nowMs >= active.startEpochMs + active.targetMinutes * 60_000L
+        val needsInitialStart = active == null &&
+            !ui.isTodayRestDay &&
+            nowMs >= settings.circadianSkippedUntilMs
+        if ((needsRollover || needsInitialStart) && nowMs - lastTickerSyncMs > 5_000L) {
+            lastTickerSyncMs = nowMs
+            viewModelScope.launch {
+                if (repo.syncCircadianState(nowMs, ZoneId.systemDefault())) {
+                    notifySync()
+                }
+            }
+        }
+    }
 
     fun selectTab(tab: MainTab) {
         selectedTab.update { tab }
@@ -254,6 +319,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         longitude: Double,
         useGpsLocation: Boolean
     ) {
+        gpsRequest?.cancel()
+        LocationRequests.invalidate()
         viewModelScope.launch {
             repo.settingsStore.update { cur ->
                 cur.copy(
@@ -269,9 +336,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (protocol.isCircadian) {
                 repo.syncCircadianState()
-                if (!useGpsLocation) {
-                    FasilaApp.refreshCircadianLocationIfPermitted(getApplication(), force = true)
-                }
             }
             notifySync()
         }
@@ -341,7 +405,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleTodayRestDay() {
-        val todayEpoch = LocalDate.now().toEpochDay()
+        val todayEpoch = Instant.ofEpochMilli(state.value.nowEpochMs)
+            .atZone(ZoneId.systemDefault()).toLocalDate().toEpochDay()
         val currentlyRest = state.value.restEpochDays.contains(todayEpoch)
         toggleRestDay(todayEpoch, !currentlyRest)
     }
@@ -388,8 +453,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var gpsRequest: Job? = null
+
     fun selectCity(cityName: String) {
         val city = TurkeyCities.findByName(cityName) ?: return
+        gpsRequest?.cancel()
+        LocationRequests.invalidate()
         updateSettings {
             it.copy(
                 useGpsLocation = false,
@@ -400,18 +469,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Elle enlem/boylam: GPS otomatik güncellemeyi kapatır, yanlış konumda ezilmez. */
+    fun setManualLocation(latitude: Double, longitude: Double) {
+        if (!latitude.isFinite() || !longitude.isFinite()) return
+        gpsRequest?.cancel()
+        LocationRequests.invalidate()
+        updateSettings {
+            it.copy(
+                useGpsLocation = false,
+                cityName = getApplication<Application>().getString(R.string.loc_custom_name),
+                latitude = latitude,
+                longitude = longitude
+            )
+        }
+    }
+
+    /** İlk kurulumda şehir listesinden elle seçim: bekleyen GPS isteğini ve izin dönüşünü geçersiz kıl. */
+    fun invalidatePendingGps() {
+        gpsRequest?.cancel()
+        LocationRequests.invalidate()
+    }
+
     fun refreshLocationFromGps(onResolved: ((ResolvedLocation) -> Unit)? = null) {
-        viewModelScope.launch {
+        gpsRequest?.cancel()
+        val token = LocationRequests.begin()
+        gpsRequest = viewModelScope.launch {
             val resolved = LocationHelper.fetchCurrentLocation(getApplication())
+            // Bu istekten sonra manuel seçim ya da başka (otomatik/açık) istek başladıysa sonuç eskidir: sessizce at.
+            if (!LocationRequests.isCurrent(token)) return@launch
             if (resolved != null) {
+                var applied = false
                 repo.settingsStore.update {
-                    it.copy(
-                        useGpsLocation = true,
-                        cityName = resolved.displayName,
-                        latitude = resolved.latitude,
-                        longitude = resolved.longitude
-                    )
+                    LocationRequests.commit(token, it) {
+                        applied = true
+                        it.copy(
+                            useGpsLocation = true,
+                            cityName = resolved.displayName,
+                            latitude = resolved.latitude,
+                            longitude = resolved.longitude
+                        )
+                    }
                 }
+                if (!applied) return@launch
                 notifySync()
                 onResolved?.invoke(resolved)
                 _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_updated, resolved.displayName))

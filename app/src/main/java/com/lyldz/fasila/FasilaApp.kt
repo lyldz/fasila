@@ -4,7 +4,10 @@ import android.app.Application
 import android.content.Context
 import com.lyldz.fasila.data.FasilaDatabase
 import com.lyldz.fasila.data.FasilaRepository
+import com.lyldz.fasila.data.FasilaSettings
+import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.LocationHelper
+import com.lyldz.fasila.data.LocationRequests
 import com.lyldz.fasila.data.SettingsStore
 import com.lyldz.fasila.notify.AlertScheduler
 import com.lyldz.fasila.notify.Notifier
@@ -57,30 +60,39 @@ class FasilaApp : Application() {
             appScope.launch {
                 val settingsStore = SettingsStore(appCtx)
                 val settings = settingsStore.current()
-                if (!settings.onboarded || !settings.protocol.isCircadian) return@launch
+                // Kullanıcı konumu elle seçtiyse (useGpsLocation=false) asla ezme.
+                if (!settings.onboarded || !settings.useGpsLocation) return@launch
                 if (!LocationHelper.hasLocationPermission(appCtx)) return@launch
 
-                lastAutoLocationMs = nowMs
+                val token = LocationRequests.begin()
                 val resolved = LocationHelper.fetchCurrentLocation(appCtx) ?: return@launch
-                if (
-                    LocationHelper.hasMeaningfulShift(
-                        settings.latitude,
-                        settings.longitude,
-                        resolved.latitude,
-                        resolved.longitude
-                    ) || resolved.displayName != settings.cityName
-                ) {
+                // Beklerken manuel seçim ya da daha yeni bir istek başladıysa bu sonuç eskidir.
+                if (!LocationRequests.isCurrent(token)) return@launch
+                // Geocoder ilçeyi bu sefer çözemediyse (çevrimdışı vb.) 3 saat beklemeden kısa süre sonra tekrar dene.
+                lastAutoLocationMs = if (resolved.districtResolved) nowMs
+                else nowMs - AUTO_LOCATION_MIN_INTERVAL_MS + 5 * 60_000L
+                val shifted = LocationHelper.hasMeaningfulShift(
+                    settings.latitude,
+                    settings.longitude,
+                    resolved.latitude,
+                    resolved.longitude
+                )
+                // Yer değişmedi ve şimdi yalnızca il çözüldüyse, eski (ilçeli) etiketi il adıyla ezme.
+                val keepOldLabel = !shifted && !resolved.districtResolved && settings.cityName.contains(", ")
+                val newName = if (keepOldLabel) settings.cityName else resolved.displayName
+                if (shifted || newName != settings.cityName) {
                     settingsStore.update {
-                        it.copy(
-                            useGpsLocation = true,
-                            cityName = resolved.displayName,
-                            latitude = resolved.latitude,
-                            longitude = resolved.longitude
-                        )
+                        LocationRequests.commit(token, it) { it.applyAutoLocation(resolved, newName) }
                     }
-                    syncSystemSurfaces(appCtx)
+                    if (LocationRequests.isCurrent(token)) syncSystemSurfaces(appCtx)
                 }
             }
         }
     }
+}
+
+internal fun FasilaSettings.applyAutoLocation(resolved: ResolvedLocation, name: String): FasilaSettings {
+    // Konum beklenirken kullanıcı elle seçim yapmış olabilir. DataStore içindeki güncel tercihi koru.
+    if (!onboarded || !useGpsLocation) return this
+    return copy(cityName = name, latitude = resolved.latitude, longitude = resolved.longitude)
 }

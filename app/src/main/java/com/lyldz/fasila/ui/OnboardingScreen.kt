@@ -57,6 +57,7 @@ import kotlin.math.roundToInt
 fun OnboardingScreen(
     onRequestPermissions: () -> Unit,
     onRequestGpsLocation: ((ResolvedLocation) -> Unit) -> Unit,
+    onManualLocationChosen: () -> Unit,
     onComplete: (FastingProtocol, Int, Int, String, Double, Double, Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -483,6 +484,8 @@ fun OnboardingScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
+                                        // Bekleyen GPS isteği/izin dönüşü bu seçimi ezmesin.
+                                        onManualLocationChosen()
                                         chosenCity = city.name
                                         chosenLat = city.latitude
                                         chosenLon = city.longitude

@@ -3,6 +3,7 @@ package com.lyldz.fasila
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -38,13 +39,18 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lyldz.fasila.data.Backup
 import com.lyldz.fasila.data.LocationHelper
+import com.lyldz.fasila.data.LocationRequests
 import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.ThemeMode
 import com.lyldz.fasila.data.Updater
 import com.lyldz.fasila.notify.Notifier
 import com.lyldz.fasila.ui.FasilaBottomBar
 import com.lyldz.fasila.ui.FasilaUiEffect
+import com.lyldz.fasila.ui.FeatureFlags
+import com.lyldz.fasila.ui.HomeIntents
 import com.lyldz.fasila.ui.HistoryScreen
+import com.lyldz.fasila.ui.HomeScreenLegacy
+import com.lyldz.fasila.ui.SubScreen
 import com.lyldz.fasila.ui.HomeScreen
 import com.lyldz.fasila.ui.MainTab
 import com.lyldz.fasila.ui.MainViewModel
@@ -52,6 +58,7 @@ import com.lyldz.fasila.ui.OnboardingScreen
 import com.lyldz.fasila.ui.SettingsScreen
 import com.lyldz.fasila.ui.UpdateUiState
 import com.lyldz.fasila.ui.theme.FasilaTheme
+import com.lyldz.fasila.ui.theme.LocalCircadian
 import com.lyldz.fasila.ui.theme.LocalFasilaColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -62,10 +69,21 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePhasesIntent(intent)
+    }
+
+    private fun handlePhasesIntent(intent: Intent?) {
+        if (HomeIntents.handle(intent)) viewModel.selectTab(MainTab.TIMER)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         viewModel.onSystemSyncRequired = { FasilaApp.syncSystemSurfaces(applicationContext) }
+        if (savedInstanceState == null) handlePhasesIntent(intent)
         val appVersion = readAppVersionName()
 
         setContent {
@@ -91,6 +109,8 @@ class MainActivity : ComponentActivity() {
                 val snackbarHostState = remember { SnackbarHostState() }
                 var pendingExportJson by remember { mutableStateOf<String?>(null) }
                 var pendingLocationCallback by remember { mutableStateOf<((ResolvedLocation) -> Unit)?>(null) }
+                // İzin penceresi açılırken alınan numara; beklerken manuel seçim yapılırsa eskir ve dönüş yok sayılır.
+                var pendingLocationToken by remember { mutableStateOf<Long?>(null) }
 
                 val exportLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.CreateDocument("application/json")
@@ -131,8 +151,10 @@ class MainActivity : ComponentActivity() {
                     val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                         grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
                     val cb = pendingLocationCallback
+                    val permToken = pendingLocationToken
                     pendingLocationCallback = null
-                    if (granted) {
+                    pendingLocationToken = null
+                    if (granted && permToken != null && LocationRequests.isCurrent(permToken)) {
                         viewModel.refreshLocationFromGps(cb)
                     }
                 }
@@ -171,7 +193,7 @@ class MainActivity : ComponentActivity() {
                                 activeUndoJob?.cancel()
                                 snackbarHostState.currentSnackbarData?.dismiss()
                                 activeUndoJob = launch {
-                                    val result = withTimeoutOrNull(3_000L) {
+                                    val result = withTimeoutOrNull(8_000L) {
                                         snackbarHostState.showSnackbar(
                                             message = context.getString(R.string.msg_fast_saved_undo),
                                             actionLabel = context.getString(R.string.action_undo),
@@ -204,6 +226,7 @@ class MainActivity : ComponentActivity() {
                         viewModel.refreshLocationFromGps(onResolved)
                     } else {
                         pendingLocationCallback = onResolved
+                        pendingLocationToken = LocationRequests.begin()
                         locationPermLauncher.launch(
                             arrayOf(
                                 Manifest.permission.ACCESS_FINE_LOCATION,
@@ -221,11 +244,17 @@ class MainActivity : ComponentActivity() {
 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
-                    containerColor = colors.background,
+                    containerColor = if (!FeatureFlags.LEGACY_HOME && state.settings.onboarded &&
+                        state.selectedTab == MainTab.TIMER
+                    ) {
+                        LocalCircadian.current.bg
+                    } else {
+                        colors.background
+                    },
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     snackbarHost = { SnackbarHost(snackbarHostState) },
                     bottomBar = {
-                        if (state.settings.onboarded) {
+                        if (state.settings.onboarded && FeatureFlags.LEGACY_HOME) {
                             FasilaBottomBar(
                                 selectedTab = state.selectedTab,
                                 showSettingsBadge = hasUpdate,
@@ -240,7 +269,7 @@ class MainActivity : ComponentActivity() {
                             .padding(innerPadding)
                             .statusBarsPadding()
                             .then(
-                                if (!state.settings.onboarded) Modifier.navigationBarsPadding()
+                                if (!state.settings.onboarded || !FeatureFlags.LEGACY_HOME) Modifier.navigationBarsPadding()
                                 else Modifier
                             )
                     ) {
@@ -248,6 +277,11 @@ class MainActivity : ComponentActivity() {
                             OnboardingScreen(
                                 onRequestPermissions = requestNotifPermission,
                                 onRequestGpsLocation = requestGpsOrRefresh,
+                                onManualLocationChosen = {
+                                    pendingLocationCallback = null
+                                    pendingLocationToken = null
+                                    viewModel.invalidatePendingGps()
+                                },
                                 onComplete = { proto, cFast, cEat, cityName, lat, lon, useGps ->
                                     viewModel.completeOnboarding(
                                         protocol = proto,
@@ -261,28 +295,50 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         } else {
+                            val openSettingsTab = { viewModel.selectTab(MainTab.SETTINGS) }
                             when (state.selectedTab) {
-                                MainTab.TIMER -> HomeScreen(
-                                    state = state,
-                                    appVersionName = appVersion,
-                                    hasUpdateAvailable = hasUpdate,
-                                    onOpenSettingsForUpdate = { viewModel.selectTab(MainTab.SETTINGS) },
-                                    onStartFast = viewModel::startFast,
-                                    onEndFast = viewModel::endFast,
-                                    onStopEating = viewModel::stopEatingWindow,
-                                    onAdjustStart = viewModel::adjustActiveStart,
-                                    onSelectProtocol = viewModel::selectProtocol,
-                                    onToggleTodayRest = viewModel::toggleTodayRestDay
-                                )
-                                MainTab.HISTORY -> HistoryScreen(
-                                    state = state,
-                                    onShiftMonth = viewModel::shiftMonth,
-                                    onToggleRestDay = viewModel::toggleRestDay,
-                                    onAddManualFast = viewModel::addManualPastFast,
-                                    onUpdateFast = viewModel::updatePastFast,
-                                    onDeleteFast = viewModel::deletePastFast
-                                )
-                                MainTab.SETTINGS -> SettingsScreen(
+                                MainTab.TIMER -> if (FeatureFlags.LEGACY_HOME) {
+                                    HomeScreenLegacy(
+                                        state = state,
+                                        appVersionName = appVersion,
+                                        hasUpdateAvailable = hasUpdate,
+                                        onOpenSettingsForUpdate = openSettingsTab,
+                                        onStartFast = viewModel::startFast,
+                                        onEndFast = viewModel::endFast,
+                                        onStopEating = viewModel::stopEatingWindow,
+                                        onAdjustStart = viewModel::adjustActiveStart,
+                                        onSelectProtocol = viewModel::selectProtocol,
+                                        onToggleTodayRest = viewModel::toggleTodayRestDay
+                                    )
+                                } else {
+                                    HomeScreen(
+                                        state = state,
+                                        hasUpdateAvailable = hasUpdate,
+                                        onOpenSettings = openSettingsTab,
+                                        onOpenFullHistory = { viewModel.selectTab(MainTab.HISTORY) },
+                                        onStartFast = viewModel::startFast,
+                                        onEndFast = viewModel::endFast,
+                                        onStopEating = viewModel::stopEatingWindow,
+                                        onAdjustStart = viewModel::adjustActiveStart,
+                                        onSelectProtocol = viewModel::selectProtocol,
+                                        onToggleTodayRest = viewModel::toggleTodayRestDay,
+                                        onUpdateSettings = viewModel::updateSettings,
+                                        onSetManualLocation = viewModel::setManualLocation,
+                                        onRequestGpsLocation = { requestGpsOrRefresh {} }
+                                    )
+                                }
+                                MainTab.HISTORY -> SubScreen(onBack = { viewModel.selectTab(MainTab.TIMER) }) {
+                                    HistoryScreen(
+                                        state = state,
+                                        onShiftMonth = viewModel::shiftMonth,
+                                        onToggleRestDay = viewModel::toggleRestDay,
+                                        onAddManualFast = viewModel::addManualPastFast,
+                                        onUpdateFast = viewModel::updatePastFast,
+                                        onDeleteFast = viewModel::deletePastFast
+                                    )
+                                }
+                                MainTab.SETTINGS -> SubScreen(onBack = { viewModel.selectTab(MainTab.TIMER) }) {
+                                    SettingsScreen(
                                     state = state,
                                     appVersionName = appVersion,
                                     onUpdateSettings = viewModel::updateSettings,
@@ -308,6 +364,8 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 )
+                            
+                                }
                             }
                         }
                     }
@@ -328,6 +386,6 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             packageManager.getPackageInfo(packageName, 0)
         }
-        info.versionName ?: "0.3.0"
-    }.getOrDefault("0.3.0")
+        info.versionName ?: "0.4.0"
+    }.getOrDefault("0.4.0")
 }

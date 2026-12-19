@@ -5,6 +5,7 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -54,6 +55,17 @@ class SmallScreenSmokeTest {
         }
     }
 
+    private fun tapDesc(desc: String) {
+        try {
+            compose.waitUntil(20_000L) {
+                compose.onAllNodesWithContentDescription(desc, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("'$desc' (açıklama) bulunamadı. Ekran:\n" + compose.onRoot().printToString(), e)
+        }
+        compose.onAllNodesWithContentDescription(desc, substring = true)[0].performClick()
+    }
+
     private fun tap(text: String) {
         waitFor(text)
         val node = compose.onNodeWithText(text)
@@ -67,14 +79,17 @@ class SmallScreenSmokeTest {
         tap("Devam")
         tap("Fasıla'ya Başla")
 
-        waitFor("v0.3.0")
         tap("Orucu Başlat")
         waitFor("Orucu Bitir")
 
-        tap("Geçmiş")
+        tapDesc("Fazlar ve Geçmiş")
+        waitFor("FAZ AKIŞI")
+        tap("Tüm geçmiş")
         waitFor("Geçmiş ve İstatistikler")
+        tap("‹ Geri")
+        waitFor("Orucu Bitir")
 
-        tap("Ayarlar")
+        tapDesc("Ayarlar")
         waitFor("Protokol ve Döngü")
         compose.onNode(hasScrollAction()).performScrollToNode(hasText("Tam Ekran ve Bildirimler"))
         waitFor("Tam Ekran ve Bildirimler")

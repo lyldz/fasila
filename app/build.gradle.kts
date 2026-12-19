@@ -6,17 +6,17 @@ plugins {
 }
 
 // SemVer tek yerde: versionCode = MAJOR*10000 + MINOR*100 + PATCH
-val appVersion = "0.3.0"
+val appVersion = "0.4.0"
 val (major, minor, patch) = appVersion.split(".").map { it.toInt() }
 
 android {
     namespace = "com.lyldz.fasila"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.lyldz.fasila"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = major * 10000 + minor * 100 + patch
         versionName = appVersion
     }
@@ -87,6 +87,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.core)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)

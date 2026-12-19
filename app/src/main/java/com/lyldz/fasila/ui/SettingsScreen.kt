@@ -538,6 +538,11 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.text
                 )
+                Text(
+                    text = stringResource(R.string.about_district_credit),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.mutedText
+                )
                 Spacer(Modifier.height(4.dp))
                 ToggleRow(
                     title = stringResource(R.string.pref_auto_update),

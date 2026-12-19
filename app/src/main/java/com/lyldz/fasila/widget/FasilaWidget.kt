@@ -107,6 +107,7 @@ class FasilaWidget : GlanceAppWidget() {
     companion object {
         suspend fun refreshAll(context: Context) {
             runCatching { FasilaWidget().updateAll(context.applicationContext) }
+                .onFailure { android.util.Log.w("FasilaWidget", "widget güncellenemedi", it) }
         }
     }
 }

@@ -3,6 +3,7 @@ package com.lyldz.fasila
 import android.content.Context
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -52,6 +53,17 @@ class FasilaSmokeTest {
         }
     }
 
+    private fun tapDesc(desc: String) {
+        try {
+            compose.waitUntil(20_000L) {
+                compose.onAllNodesWithContentDescription(desc, substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (e: ComposeTimeoutException) {
+            throw AssertionError("'$desc' (açıklama) bulunamadı. Ekran:\n" + compose.onRoot().printToString(), e)
+        }
+        compose.onAllNodesWithContentDescription(desc, substring = true)[0].performClick()
+    }
+
     private fun tap(text: String) {
         waitFor(text)
         val node = compose.onNodeWithText(text)
@@ -66,16 +78,20 @@ class FasilaSmokeTest {
         tap("Devam")
         tap("Fasıla'ya Başla")
 
-        // Ana sayaç ekranı açılır, sürüm etiketi görünür, oruç başlatılır
-        waitFor("v0.3.0")
+        // Ana sayaç ekranı açılır, oruç başlatılır
         waitFor("Orucu Başlat")
         tap("Orucu Başlat")
         waitFor("Orucu Bitir")
 
         // Geçmiş ve Ayarlar sekmeleri çökmeden açılır
-        tap("Geçmiş")
+        // Fazlar ve Geçmiş çekmecesi -> Tüm geçmiş (tam sayfa) -> Geri -> Ayarlar
+        tapDesc("Fazlar ve Geçmiş")
+        waitFor("FAZ AKIŞI")
+        tap("Tüm geçmiş")
         waitFor("Geçmiş ve İstatistikler")
-        tap("Ayarlar")
+        tap("‹ Geri")
+        waitFor("Orucu Bitir")
+        tapDesc("Ayarlar")
         waitFor("Tam Ekran ve Bildirimler")
     }
 }

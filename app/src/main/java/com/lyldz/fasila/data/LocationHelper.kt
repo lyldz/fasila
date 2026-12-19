@@ -10,6 +10,7 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.CancellationSignal
 import androidx.core.content.ContextCompat
+import com.lyldz.fasila.core.DistrictIndex
 import com.lyldz.fasila.core.TurkeyCities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -21,7 +22,18 @@ import kotlin.coroutines.resume
 data class ResolvedLocation(
     val latitude: Double,
     val longitude: Double,
-    val displayName: String
+    val displayName: String,
+    /** Konumun tahmini doğruluğu (metre); bilinmiyorsa null. */
+    val accuracyM: Float? = null,
+    /** Geocoder ilçeyi çözebildi mi? false ise etiket yalnızca en yakın il adıdır. */
+    val districtResolved: Boolean = false
+)
+
+/** Geocoder adresinden yalnızca etiket için gereken parçalar (test edilebilir). */
+data class AddressParts(
+    val adminArea: String?,
+    val subAdminArea: String?,
+    val locality: String?
 )
 
 object LocationHelper {
@@ -53,11 +65,31 @@ object LocationHelper {
         return when {
             cleanProvince.isNotEmpty() && cleanDistrict.isNotEmpty() &&
                 !cleanProvince.equals(cleanDistrict, ignoreCase = true) ->
-                "$cleanProvince · $cleanDistrict".take(64)
+                "$cleanDistrict, $cleanProvince".take(64)
             cleanProvince.isNotEmpty() -> cleanProvince.take(64)
             cleanDistrict.isNotEmpty() -> cleanDistrict.take(64)
             else -> fallbackCity.trim().take(64)
         }
+    }
+
+    /**
+     * Birden çok Geocoder sonucundan "İlçe, İl" etiketi üretir. Türkiye'de ilçe `subAdminArea`'dır,
+     * yoksa il'den farklı `locality` kullanılır. Mahalle (`subLocality`) bilinçli olarak kullanılmaz.
+     * İlçe bulunamazsa ikinci değer false olur ve etiket yalnızca il (veya yedek şehir) olur.
+     */
+    fun labelFromParts(parts: List<AddressParts>, fallbackCity: String): Pair<String, Boolean> {
+        val province = parts.firstNotNullOfOrNull { cleanAdminSuffix(it.adminArea).ifEmpty { null } }
+        val district = parts.firstNotNullOfOrNull { a ->
+            val sub = cleanAdminSuffix(a.subAdminArea)
+            val loc = cleanAdminSuffix(a.locality)
+            val prov = cleanAdminSuffix(a.adminArea)
+            when {
+                sub.isNotEmpty() && !sub.equals(prov, ignoreCase = true) -> sub
+                loc.isNotEmpty() && !loc.equals(prov, ignoreCase = true) -> loc
+                else -> null
+            }
+        }
+        return formatPlaceLabel(province, district, fallbackCity) to (district != null && province != null)
     }
 
     private fun cleanAdminSuffix(raw: String?): String {
@@ -79,46 +111,79 @@ object LocationHelper {
         }
 
         val loc = location ?: return null
-        val fallbackCity = TurkeyCities.nearest(loc.latitude, loc.longitude).name
-        val displayName = resolvePlaceLabel(context, loc.latitude, loc.longitude, fallbackCity)
+        val (label, districtResolved) = resolvePlace(context, loc.latitude, loc.longitude)
         return ResolvedLocation(
             latitude = loc.latitude,
             longitude = loc.longitude,
-            displayName = displayName
+            displayName = label,
+            accuracyM = if (loc.hasAccuracy()) loc.accuracy else null,
+            districtResolved = districtResolved
         )
     }
 
-    private suspend fun resolvePlaceLabel(
-        context: Context,
-        latitude: Double,
-        longitude: Double,
-        fallbackCity: String
-    ): String = withContext(Dispatchers.IO) {
-        if (!Geocoder.isPresent()) return@withContext fallbackCity
-        val addr: Address? = withTimeoutOrNull(3_500L) {
-            runCatching {
-                val geocoder = Geocoder(context, Locale("tr", "TR"))
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    suspendCancellableCoroutine<Address?> { cont ->
-                        geocoder.getFromLocation(latitude, longitude, 1) { list ->
-                            if (cont.isActive) cont.resume(list.firstOrNull())
-                        }
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    geocoder.getFromLocation(latitude, longitude, 1)?.firstOrNull()
-                }
-            }.getOrNull()
+    /**
+     * Koordinattan etiket üretir. Asıl kaynak gömülü ilçe listesi (çevrimdışı, dışarı veri gitmez);
+     * liste bulamazsa (100 km'den uzak ya da asset okunamadı) Google Geocoder yedek olarak denenir.
+     * İkisi de sonuç vermezse: Türkiye içindeyse en yakın il adı, değilse yalnızca koordinat.
+     * İkinci değer: ilçe çözüldü mü.
+     */
+    suspend fun resolvePlace(context: Context, latitude: Double, longitude: Double): Pair<String, Boolean> {
+        DistrictIndex.load(context)?.let { index ->
+            DistrictIndex.labelFor(index, latitude, longitude)?.let { return it.take(64) to true }
         }
-        if (addr == null) {
-            fallbackCity
+        val nearestCity = TurkeyCities.nearest(latitude, longitude)
+        val parts = geocode(context, latitude, longitude)
+        val label = labelFromParts(parts, "")
+        if (label.second) return label
+        if (parts.isNotEmpty() && label.first.isNotEmpty()) return label
+        val cityKm = DistrictIndex.haversineKm(latitude, longitude, nearestCity.latitude, nearestCity.longitude)
+        return if (cityKm <= DistrictIndex.MAX_DISTANCE_KM * 3) {
+            nearestCity.name to false
         } else {
-            val district = addr.subAdminArea?.takeIf { it.isNotBlank() }
-                ?: addr.locality?.takeIf { it.isNotBlank() }
-                ?: addr.subLocality?.takeIf { it.isNotBlank() }
-            formatPlaceLabel(addr.adminArea, district, fallbackCity)
+            coordinateLabel(latitude, longitude) to false
         }
     }
+
+    fun coordinateLabel(latitude: Double, longitude: Double): String =
+        String.format(Locale.US, "%.2f, %.2f", latitude, longitude)
+
+    private suspend fun geocode(context: Context, latitude: Double, longitude: Double): List<AddressParts> =
+        withContext(Dispatchers.IO) {
+            if (!Geocoder.isPresent()) return@withContext emptyList()
+            // İlk çağrı soğuk başlangıçta sık düşer; bir kez daha dene.
+            repeat(2) {
+                val list = withTimeoutOrNull(5_000L) { geocodeOnce(context, latitude, longitude) }
+                if (!list.isNullOrEmpty()) {
+                    return@withContext list.map { AddressParts(it.adminArea, it.subAdminArea, it.locality) }
+                }
+            }
+            emptyList()
+        }
+
+    private suspend fun geocodeOnce(context: Context, latitude: Double, longitude: Double): List<Address>? =
+        try {
+            val geocoder = Geocoder(context, Locale("tr", "TR"))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine { cont ->
+                    geocoder.getFromLocation(latitude, longitude, 5, object : Geocoder.GeocodeListener {
+                        override fun onGeocode(addresses: MutableList<Address>) {
+                            if (cont.isActive) cont.resume(addresses)
+                        }
+
+                        override fun onError(errorMessage: String?) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    })
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocation(latitude, longitude, 5)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
+        }
 
     private suspend fun requestBestCurrentApi30(
         context: Context,
@@ -198,6 +263,7 @@ object LocationHelper {
                 .mapNotNull { provider ->
                     runCatching { lm.getLastKnownLocation(provider) }.getOrNull()
                 }
+                .filter { System.currentTimeMillis() - it.time <= 6L * 3_600_000L }
                 .maxByOrNull { it.time }
         } catch (_: SecurityException) {
             null

@@ -49,18 +49,67 @@ private val LightExtra = FasilaExtraColors(
     isDark = false,
     background = Color(0xFFF6F7FB),
     card = Color(0xFFFFFFFF),
-    copper = Color(0xFFC2573C),
+    copper = Color(0xFFB4492F),
     copperSoft = Color(0xFFFAEDE9),
     indigo = Color(0xFF4F46E5),
     indigoSoft = Color(0xFFEEF0FA),
     text = Color(0xFF111827),
-    mutedText = Color(0xFF64748B),
+    mutedText = Color(0xFF5A6A80),
     track = Color(0xFFE2E6F0),
     cardBorder = Color(0xFFDCE1EC),
     onAccent = Color(0xFFFFFFFF)
 )
 
 val LocalFasilaColors = staticCompositionLocalOf { DarkExtra }
+
+/** Yeni OLED sirkadiyen ana ekran belirteçleri (tokens). Koyu: gerçek OLED siyahına yakın sıcak ton. */
+@Immutable
+data class CircadianTokens(
+    val isDark: Boolean,
+    val bg: Color,
+    val surface: Color,
+    val outline: Color,
+    val text: Color,
+    val textMuted: Color,
+    val track: Color,
+    val ember: Color,
+    val amber: Color,
+    val sun: Color,
+    val eat: Color,
+    val onAccent: Color
+)
+
+val DarkCircadian = CircadianTokens(
+    isDark = true,
+    bg = Color(0xFF090504),
+    surface = Color(0xFF150D0A),
+    outline = Color(0xFF2E1E17),
+    text = Color(0xFFF4E9E1),
+    textMuted = Color(0xFFB7A296),
+    track = Color(0xFF3A2A22),
+    ember = Color(0xFFE8845A),
+    amber = Color(0xFFF2B56B),
+    sun = Color(0xFFF7C97F),
+    eat = Color(0xFFA9B4F5),
+    onAccent = Color(0xFF1A0C06)
+)
+
+val LightCircadian = CircadianTokens(
+    isDark = false,
+    bg = Color(0xFFFBF4EE),
+    surface = Color(0xFFFFFFFF),
+    outline = Color(0xFFE6D6CA),
+    text = Color(0xFF2B1810),
+    textMuted = Color(0xFF6B5446),
+    track = Color(0xFFD9C7BA),
+    ember = Color(0xFFA9441F),
+    amber = Color(0xFF8A5A12),
+    sun = Color(0xFFD9892B),
+    eat = Color(0xFF4B55C9),
+    onAccent = Color(0xFFFFFFFF)
+)
+
+val LocalCircadian = staticCompositionLocalOf { DarkCircadian }
 
 private val DarkColorScheme = darkColorScheme(
     primary = Color(0xFFE07A5F),
@@ -110,7 +159,10 @@ fun FasilaTheme(
     val extra = if (darkTheme) DarkExtra else LightExtra
     val scheme = if (darkTheme) DarkColorScheme else LightColorScheme
 
-    CompositionLocalProvider(LocalFasilaColors provides extra) {
+    CompositionLocalProvider(
+        LocalFasilaColors provides extra,
+        LocalCircadian provides (if (darkTheme) DarkCircadian else LightCircadian)
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = FasilaTypography,

@@ -1,44 +1,47 @@
 package com.lyldz.fasila.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,1026 +49,611 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyldz.fasila.R
+import com.lyldz.fasila.core.BurnIn
 import com.lyldz.fasila.core.FastingMood
 import com.lyldz.fasila.core.FastingProtocol
-import com.lyldz.fasila.core.MetabolicPhase
+import com.lyldz.fasila.core.PhaseGroup
 import com.lyldz.fasila.core.SessionKind
-import com.lyldz.fasila.ui.theme.LocalFasilaColors
+import com.lyldz.fasila.core.SolarCalculator
+import com.lyldz.fasila.data.FasilaSettings
+import com.lyldz.fasila.data.ThemeMode
+import com.lyldz.fasila.ui.theme.CircadianTokens
+import com.lyldz.fasila.ui.theme.LocalCircadian
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
-import kotlin.math.cos
-import kotlin.math.roundToInt
-import kotlin.math.sin
+import java.util.Locale
+import kotlin.math.min
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+private val trLocale = Locale("tr", "TR")
+
+/**
+ * Yeni OLED sirkadiyen ana ekran (4 katman):
+ * 1) atmosfer zemini, 2) dış güneş yayı + iç geri sayım halkası (CircadianDial),
+ * 3) ortadaki metin ve bilgi satırları, 4) üst şerit, eylemler ve çekmece tutamacı.
+ */
 @Composable
 fun HomeScreen(
     state: FasilaUiState,
-    appVersionName: String,
     hasUpdateAvailable: Boolean,
-    onOpenSettingsForUpdate: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenFullHistory: () -> Unit,
     onStartFast: () -> Unit,
     onEndFast: (FastingMood?, String?, Boolean) -> Unit,
     onStopEating: () -> Unit,
     onAdjustStart: (Long) -> Unit,
     onSelectProtocol: (FastingProtocol, Int?, Int?, Boolean) -> Unit,
     onToggleTodayRest: () -> Unit,
+    onUpdateSettings: ((FasilaSettings) -> FasilaSettings) -> Unit,
+    onSetManualLocation: (Double, Double) -> Unit,
+    onRequestGpsLocation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val colors = LocalFasilaColors.current
+    val tk = LocalCircadian.current
     val snap = state.timerSnapshot
     val active = state.activeSession
+    val settings = state.settings
+    val isCircadian = settings.protocol.isCircadian
     val zone = ZoneId.systemDefault()
-
-    var showProtocolSheet by remember { mutableStateOf(false) }
-    var showPhaseSheet by remember { mutableStateOf(false) }
-    var showEditStartDialog by remember { mutableStateOf(false) }
-    var showFinishDialog by remember { mutableStateOf(false) }
-    var pendingProtocolChoice by remember { mutableStateOf<Triple<FastingProtocol, Int?, Int?>?>(null) }
-
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val screenW = maxWidth
-        val screenH = maxHeight
-        val ringSize = minOf(screenW * 0.82f, screenH * 0.44f).coerceIn(208.dp, 336.dp)
-        val clockSp = (ringSize.value * 0.158f).coerceIn(34f, 52f).sp
-        val strokeDp = (ringSize.value * 0.052f).coerceIn(12f, 17f).dp
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 20.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            // Üst Başlık: Logo B + fasıla + Varak tarzı belirgin sürüm + Protokol Rozeti
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable(enabled = hasUpdateAvailable) { onOpenSettingsForUpdate() }
-                        .padding(vertical = 2.dp, horizontal = 2.dp)
-                ) {
-                    Image(
-                        painter = painterResource(
-                            if (colors.isDark) R.drawable.ic_wordmark else R.drawable.ic_wordmark_light
-                        ),
-                        contentDescription = stringResource(R.string.app_name),
-                        modifier = Modifier.size(32.dp)
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = stringResource(R.string.brand_wordmark),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = colors.text
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        val cleanVer = appVersionName.trim().removePrefix("v").removePrefix("V")
-                        Text(
-                            text = "v$cleanVer",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = colors.mutedText,
-                            modifier = Modifier.padding(bottom = 2.dp)
-                        )
-                        if (hasUpdateAvailable) {
-                            Spacer(Modifier.width(5.dp))
-                            Box(
-                                modifier = Modifier
-                                    .padding(bottom = 7.dp)
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.copper)
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = colors.card,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { showProtocolSheet = true }
-                ) {
-                    val badgeText = when {
-                        state.settings.protocol == FastingProtocol.CUSTOM ->
-                            "${state.settings.customFastHours}:${state.settings.customEatHours}"
-                        else -> state.settings.protocol.title
-                    }
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.copper,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.weight(0.45f))
-
-            // Merkez Canlı Halka (Yükseklik-duyarlı + Ab ilhamlı ilerledikçe parlayan gradyan)
-            val sweepDeg = when (snap.kind) {
-                null -> 0f
-                else -> (snap.progressFraction * 360f).coerceIn(0f, 360f)
-            }
-            val p = when (snap.kind) {
-                null -> 0f
-                else -> if (snap.isTargetReached) 1f else snap.progressFraction.coerceIn(0f, 1f)
-            }
-
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier.size(ringSize)
-            ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokePx = strokeDp.toPx()
-                    val pad = strokePx / 2f + 8.dp.toPx()
-                    val arcSize = Size(size.width - pad * 2, size.height - pad * 2)
-                    val topLeft = Offset(pad, pad)
-
-                    drawArc(
-                        color = colors.track,
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                    )
-
-                    if (sweepDeg > 0.5f && snap.kind != null) {
-                        val isEating = snap.kind == SessionKind.EATING
-                        val tailColor: Color
-                        val tipColor: Color
-                        if (!isEating) {
-                            if (colors.isDark) {
-                                tailColor = lerp(Color(0xFF7B483D), colors.copper, p)
-                                    .copy(alpha = 0.48f + 0.52f * p)
-                                tipColor = lerp(Color(0xFF9C5B4B), Color(0xFFFFAA6C), p)
-                                    .copy(alpha = 0.54f + 0.46f * p)
-                            } else {
-                                tailColor = lerp(Color(0xFFD69F91), colors.copper, p)
-                                    .copy(alpha = 0.50f + 0.50f * p)
-                                tipColor = lerp(Color(0xFFD98773), Color(0xFFE5642F), p)
-                                    .copy(alpha = 0.58f + 0.42f * p)
-                            }
-                        } else {
-                            if (colors.isDark) {
-                                tailColor = lerp(Color(0xFF47508B), colors.indigo, p)
-                                    .copy(alpha = 0.48f + 0.52f * p)
-                                tipColor = lerp(Color(0xFF5D67A8), Color(0xFFA5B4FC), p)
-                                    .copy(alpha = 0.54f + 0.46f * p)
-                            } else {
-                                tailColor = lerp(Color(0xFFA5B0EA), colors.indigo, p)
-                                    .copy(alpha = 0.50f + 0.50f * p)
-                                tipColor = lerp(Color(0xFF8D99E4), Color(0xFF6366F1), p)
-                                    .copy(alpha = 0.58f + 0.42f * p)
-                            }
-                        }
-                        val midColor = lerp(tailColor, tipColor, 0.55f)
-                        val glowAlpha = if (colors.isDark) {
-                            0.02f + 0.22f * p * p
-                        } else {
-                            0.02f + 0.14f * p * p
-                        }
-
-                        if (p > 0.08f) {
-                            drawArc(
-                                color = tipColor.copy(alpha = glowAlpha * 0.45f),
-                                startAngle = -90f,
-                                sweepAngle = sweepDeg,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = Stroke(width = strokePx * 1.85f, cap = StrokeCap.Round)
-                            )
-                            drawArc(
-                                color = tipColor.copy(alpha = glowAlpha),
-                                startAngle = -90f,
-                                sweepAngle = sweepDeg,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = Stroke(width = strokePx * 1.38f, cap = StrokeCap.Round)
-                            )
-                        }
-
-                        val arcFrac = (sweepDeg / 360f).coerceIn(0.03f, 1f)
-                        val stops = if (arcFrac < 0.995f) {
-                            arrayOf(
-                                0.0f to tailColor,
-                                (arcFrac * 0.60f).coerceAtLeast(0.015f) to midColor,
-                                arcFrac to tipColor,
-                                1.0f to tipColor
-                            )
-                        } else {
-                            arrayOf(
-                                0.0f to tailColor,
-                                0.55f to midColor,
-                                1.0f to tipColor
-                            )
-                        }
-                        val sweepBrush = Brush.sweepGradient(*stops, center = center)
-
-                        withTransform({
-                            rotate(degrees = -90f, pivot = center)
-                        }) {
-                            drawArc(
-                                brush = sweepBrush,
-                                startAngle = 0f,
-                                sweepAngle = sweepDeg,
-                                useCenter = false,
-                                topLeft = topLeft,
-                                size = arcSize,
-                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                            )
-                        }
-
-                        val tipRad = Math.toRadians((-90f + sweepDeg).toDouble())
-                        val radius = arcSize.width / 2f
-                        val cx = size.width / 2f + (cos(tipRad) * radius).toFloat()
-                        val cy = size.height / 2f + (sin(tipRad) * radius).toFloat()
-                        if (p > 0.1f) {
-                            drawCircle(
-                                color = tipColor.copy(alpha = (glowAlpha * 1.35f).coerceAtMost(0.45f)),
-                                radius = strokePx * (0.65f + 0.35f * p),
-                                center = Offset(cx, cy)
-                            )
-                        }
-                        drawCircle(
-                            color = colors.text.copy(alpha = 0.65f + 0.35f * p),
-                            radius = strokePx * 0.34f,
-                            center = Offset(cx, cy)
-                        )
-                    }
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 24.dp)
-                ) {
-                    val statusLabel = when {
-                        snap.kind == SessionKind.FASTING && snap.isTargetReached ->
-                            stringResource(R.string.status_target_reached)
-                        snap.kind == SessionKind.FASTING ->
-                            stringResource(R.string.status_fasting)
-                        snap.kind == SessionKind.EATING && snap.isTargetReached ->
-                            stringResource(R.string.status_eat_done)
-                        snap.kind == SessionKind.EATING ->
-                            stringResource(R.string.status_eating)
-                        state.isTodayRestDay ->
-                            stringResource(R.string.status_rest_day)
-                        else ->
-                            stringResource(R.string.status_idle)
-                    }
-                    Text(
-                        text = statusLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        letterSpacing = 1.2.sp,
-                        color = if (snap.kind == SessionKind.FASTING && snap.isTargetReached) {
-                            colors.copper
-                        } else {
-                            colors.mutedText
-                        }
-                    )
-
-                    Spacer(Modifier.height(6.dp))
-
-                    val mainClock = when (snap.kind) {
-                        SessionKind.FASTING -> Format.clockHms(snap.elapsedMs)
-                        SessionKind.EATING -> if (snap.isTargetReached) {
-                            "+${Format.clockHms(snap.overtimeMs)}"
-                        } else {
-                            Format.clockHms(snap.remainingMs)
-                        }
-                        null -> "${state.settings.customFastHours.takeIf { state.settings.protocol == FastingProtocol.CUSTOM } ?: state.settings.protocol.defaultFastHours}:00:00"
-                            .takeIf { !state.settings.protocol.isCircadian }
-                            ?: Format.timeOnly(state.circadianSchedule.todaySunsetMs, zone)
-                    }
-                    Text(
-                        text = mainClock,
-                        fontSize = clockSp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-1).sp,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        color = colors.text,
-                        maxLines = 1
-                    )
-
-                    Spacer(Modifier.height(8.dp))
-
-                    when {
-                        snap.kind == SessionKind.FASTING && snap.currentPhase != null -> {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = colors.indigoSoft,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { showPhaseSheet = true }
-                            ) {
-                                Text(
-                                    text = "${snap.currentPhase.title} ›",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.indigo,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                )
-                            }
-                            if (snap.isTargetReached) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = stringResource(R.string.label_overtime, Format.compactHmFromMs(snap.overtimeMs)),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.copper
-                                )
-                            } else {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = stringResource(R.string.label_remaining, Format.compactHmFromMs(snap.remainingMs)),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colors.mutedText
-                                )
-                            }
-                        }
-                        snap.kind == SessionKind.EATING -> {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = colors.indigoSoft
-                            ) {
-                                Text(
-                                    text = Format.compactHmFromMinutes(snap.targetMinutes),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colors.indigo,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                        else -> {
-                            Text(
-                                text = if (state.settings.protocol.isCircadian) {
-                                    state.settings.cityName
-                                } else {
-                                    state.settings.protocol.title
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colors.mutedText,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.weight(0.45f))
-
-            // Bilgi Kartı
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = colors.card,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .clickable(enabled = active != null && !state.settings.protocol.isCircadian) {
-                        showEditStartDialog = true
-                    }
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    if (active != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    R.string.label_start,
-                                    Format.relativeDateTime(snap.startEpochMs, state.nowEpochMs, zone)
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.text,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Text(
-                                text = stringResource(
-                                    R.string.label_target,
-                                    Format.relativeDateTime(snap.targetEndEpochMs, state.nowEpochMs, zone)
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.mutedText
-                            )
-                        }
-                        if (snap.nextPhase != null && snap.msUntilNextPhase != null) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = stringResource(
-                                    R.string.phase_next_in,
-                                    snap.nextPhase.title,
-                                    Format.compactHmFromMs(snap.msUntilNextPhase)
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.indigo,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    } else if (state.isTodayRestDay) {
-                        Text(
-                            text = stringResource(R.string.label_rest_day_hint),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.indigo,
-                            textAlign = TextAlign.Center
-                        )
-                    } else if (state.settings.protocol.isCircadian &&
-                        state.nowEpochMs < state.settings.circadianSkippedUntilMs
-                    ) {
-                        Text(
-                            text = stringResource(R.string.circadian_skipped_hint),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.mutedText,
-                            textAlign = TextAlign.Center
-                        )
-                    } else if (state.settings.protocol.isCircadian) {
-                        Text(
-                            text = stringResource(
-                                R.string.label_idle_hint_circadian,
-                                state.settings.cityName,
-                                Format.timeOnly(state.circadianSchedule.todaySunsetMs, zone),
-                                Format.timeOnly(state.circadianSchedule.todaySunriseMs, zone)
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.mutedText,
-                            textAlign = TextAlign.Center
-                        )
-                    } else {
-                        val fastHours = if (state.settings.protocol == FastingProtocol.CUSTOM) {
-                            state.settings.customFastHours
-                        } else {
-                            state.settings.protocol.defaultFastHours
-                        }
-                        Text(
-                            text = stringResource(
-                                R.string.label_idle_hint_std,
-                                state.settings.protocol.title,
-                                fastHours
-                            ),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.mutedText,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // Ana Aksiyon Alanı
-            if (state.settings.protocol.isCircadian) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = colors.card,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = stringResource(
-                            R.string.circadian_footer_single,
-                            state.settings.cityName,
-                            Format.timeOnly(state.circadianSchedule.todaySunriseMs, zone),
-                            Format.timeOnly(state.circadianSchedule.todaySunsetMs, zone)
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.mutedText,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(onClick = onToggleTodayRest) {
-                        Text(
-                            text = stringResource(
-                                if (state.isTodayRestDay) R.string.action_unmark_rest_today
-                                else R.string.action_mark_rest_today
-                            ),
-                            color = colors.indigo,
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                    if (snap.kind == SessionKind.FASTING) {
-                        TextButton(
-                            onClick = {
-                                if (state.settings.showMoodAndNote) {
-                                    showFinishDialog = true
-                                } else {
-                                    onEndFast(null, null, true)
-                                }
-                            }
-                        ) {
-                            Text(
-                                text = stringResource(R.string.action_end_fast_early),
-                                color = colors.mutedText,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-                }
-            } else {
-                when (snap.kind) {
-                    SessionKind.FASTING -> {
-                        Button(
-                            onClick = {
-                                if (state.settings.showMoodAndNote) {
-                                    showFinishDialog = true
-                                } else {
-                                    onEndFast(null, null, true)
-                                }
-                            },
-                            shape = RoundedCornerShape(26.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.copper,
-                                contentColor = colors.onAccent
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.action_end_fast),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        TextButton(onClick = { showEditStartDialog = true }) {
-                            Text(
-                                text = stringResource(R.string.action_edit_start),
-                                color = colors.indigo,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-                    SessionKind.EATING -> {
-                        Button(
-                            onClick = onStartFast,
-                            shape = RoundedCornerShape(26.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.copper,
-                                contentColor = colors.onAccent
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.action_start_fast_early),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            TextButton(onClick = { showEditStartDialog = true }) {
-                                Text(
-                                    text = stringResource(R.string.action_edit_start),
-                                    color = colors.indigo,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                            TextButton(onClick = onStopEating) {
-                                Text(
-                                    text = stringResource(R.string.action_stop_eating),
-                                    color = colors.mutedText,
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                        }
-                    }
-                    null -> {
-                        Button(
-                            onClick = onStartFast,
-                            shape = RoundedCornerShape(26.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.copper,
-                                contentColor = colors.onAccent
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(54.dp)
-                        ) {
-                            Text(
-                                text = stringResource(R.string.action_start_fast),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        TextButton(onClick = onToggleTodayRest) {
-                            Text(
-                                text = stringResource(
-                                    if (state.isTodayRestDay) R.string.action_unmark_rest_today
-                                    else R.string.action_mark_rest_today
-                                ),
-                                color = colors.indigo,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-                }
-            }
+    val reducedMotion = rememberReducedMotion()
+    val overlays = rememberHomeOverlayState()
+    var showDrawer by remember { mutableStateOf(false) }
+    var showLocation by remember { mutableStateOf(false) }
+    // Bildirimdeki "Faz Detayı" eylemi / derin bağlantı: çekmeceyi aç.
+    val openPhasesRequest by HomeIntents.openPhases.collectAsStateWithLifecycle()
+    LaunchedEffect(openPhasesRequest) {
+        if (openPhasesRequest) {
+            showDrawer = true
+            HomeIntents.openPhases.value = false
         }
     }
 
-    // Protokol Seçici Sayfası
-    if (showProtocolSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var customFast by remember(state.settings.customFastHours) {
-            mutableIntStateOf(state.settings.customFastHours)
-        }
-        var customEat by remember(state.settings.customEatHours) {
-            mutableIntStateOf(state.settings.customEatHours)
-        }
+    val minuteKey = state.nowEpochMs / 60_000L
+    val shift = remember(minuteKey) { BurnIn.offsetDp(state.nowEpochMs) }
 
-        ModalBottomSheet(
-            onDismissRequest = { showProtocolSheet = false },
-            sheetState = sheetState,
-            containerColor = colors.card
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.protocol_sheet_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.text
+    Box(modifier = modifier.fillMaxSize().background(tk.bg)) {
+        // Katman 1: atmosfer zemini (statik, tek çizim)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(tk.ember.copy(alpha = if (tk.isDark) 0.10f else 0.07f), Color.Transparent),
+                    center = Offset(size.width / 2f, size.height * 0.36f),
+                    radius = size.width * 0.9f
                 )
-                Spacer(Modifier.height(12.dp))
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.height(380.dp)
-                ) {
-                    items(FastingProtocol.entries, key = { it.id }) { proto ->
-                        val isSelected = state.settings.protocol == proto
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) colors.copperSoft else colors.background,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) colors.copper else colors.cardBorder
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    val cFast = if (proto == FastingProtocol.CUSTOM) customFast else null
-                                    val cEat = if (proto == FastingProtocol.CUSTOM) customEat else null
-                                    if (active != null && proto != FastingProtocol.CUSTOM) {
-                                        showProtocolSheet = false
-                                        pendingProtocolChoice = Triple(proto, cFast, cEat)
-                                    } else if (proto != FastingProtocol.CUSTOM) {
-                                        onSelectProtocol(proto, null, null, false)
-                                        showProtocolSheet = false
-                                    } else {
-                                        onSelectProtocol(proto, cFast, cEat, active != null)
-                                    }
-                                }
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = proto.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (isSelected) colors.copper else colors.text
-                                    )
-                                    if (proto.isCircadian) {
-                                        Text(
-                                            text = state.settings.cityName,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = colors.indigo
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = proto.subtitle,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.mutedText
-                                )
-                                if (proto == FastingProtocol.CUSTOM && isSelected) {
-                                    Spacer(Modifier.height(10.dp))
-                                    Text(
-                                        text = stringResource(R.string.protocol_custom_fast_label, customFast),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.text
-                                    )
-                                    Slider(
-                                        value = customFast.toFloat(),
-                                        onValueChange = { customFast = it.roundToInt() },
-                                        valueRange = 1f..72f
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.protocol_custom_eat_label, customEat),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.text
-                                    )
-                                    Slider(
-                                        value = customEat.toFloat(),
-                                        onValueChange = { customEat = it.roundToInt() },
-                                        valueRange = 1f..24f
-                                    )
-                                    Button(
-                                        onClick = {
-                                            if (active != null) {
-                                                showProtocolSheet = false
-                                                pendingProtocolChoice = Triple(FastingProtocol.CUSTOM, customFast, customEat)
-                                            } else {
-                                                onSelectProtocol(FastingProtocol.CUSTOM, customFast, customEat, false)
-                                                showProtocolSheet = false
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(stringResource(R.string.action_save))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            )
         }
-    }
 
-    // Aktif Oruç Varken Protokol Değişimi Onayı
-    pendingProtocolChoice?.let { (proto, cFast, cEat) ->
-        AlertDialog(
-            onDismissRequest = { pendingProtocolChoice = null },
-            title = { Text(stringResource(R.string.protocol_apply_title)) },
-            text = { Text(stringResource(R.string.protocol_apply_desc)) },
-            confirmButton = {
-                Button(onClick = {
-                    onSelectProtocol(proto, cFast, cEat, true)
-                    pendingProtocolChoice = null
-                }) {
-                    Text(stringResource(R.string.protocol_apply_now))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    onSelectProtocol(proto, cFast, cEat, false)
-                    pendingProtocolChoice = null
-                }) {
-                    Text(stringResource(R.string.protocol_apply_next))
-                }
-            }
-        )
-    }
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val dialSize = min((maxWidth - 40.dp).value, (maxHeight - 300.dp).value)
+                .coerceIn(200f, 340f).dp
 
-    // 6 Metabolik Evre Sayfası
-    if (showPhaseSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showPhaseSheet = false },
-            sheetState = sheetState,
-            containerColor = colors.card
-        ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp)
+                    .fillMaxSize()
+                    .offset(x = shift.first.dp, y = shift.second.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, bottom = 52.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = stringResource(R.string.phase_sheet_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = colors.text
+                TopBar(
+                    tk = tk,
+                    settings = settings,
+                    hasUpdateAvailable = hasUpdateAvailable,
+                    onLocation = { showLocation = true },
+                    onToggleTheme = {
+                        val toLight = tk.isDark
+                        onUpdateSettings {
+                            it.copy(themeModeId = if (toLight) ThemeMode.LIGHT.id else ThemeMode.DARK.id)
+                        }
+                    },
+                    onSettings = onOpenSettings
+                )
+                Spacer(Modifier.height(8.dp))
+
+                InfoChips(
+                    tk = tk,
+                    protocolTitle = if (settings.protocol == FastingProtocol.CUSTOM) {
+                        "${settings.customFastHours}:${settings.customEatHours}"
+                    } else {
+                        settings.protocol.title
+                    },
+                    showPhaseDetail = snap.kind == SessionKind.FASTING,
+                    onProtocol = { overlays.showProtocolSheet = true },
+                    onPhaseDetail = { overlays.showPhaseSheet = true }
+                )
+                Spacer(Modifier.height(10.dp))
+
+                // Katman 2 + 3: dial ve merkez metin
+                val sched = state.circadianSchedule
+                val sunSpan = (sched.windowEndMs - sched.windowStartMs).coerceAtLeast(1L)
+                val sunFrac = (((state.nowEpochMs - sched.windowStartMs).toFloat()) / sunSpan).coerceIn(0f, 1f)
+                val progress = if (snap.kind == null) 0f else snap.progressFraction
+                val model = DialModel(
+                    sunIsDay = !sched.isCurrentlyFastingWindow,
+                    sunFraction = quantize(sunFrac),
+                    progress = quantize(progress),
+                    kind = snap.kind
+                )
+                val pct = (progress * 100f).toInt().coerceIn(0, 100)
+                val endLabel = Format.timeOnly(snap.targetEndEpochMs, zone)
+                val remainingHm = Format.compactHmFromMs(snap.remainingMs)
+                val dialDesc = when (snap.kind) {
+                    SessionKind.FASTING -> stringResource(R.string.dial_cd_fasting, remainingHm, pct, endLabel)
+                    SessionKind.EATING -> stringResource(R.string.dial_cd_eating, remainingHm, endLabel)
+                    null -> stringResource(R.string.dial_cd_idle)
+                }
+                val sunDesc = if (model.sunIsDay) {
+                    stringResource(R.string.dial_cd_sun_day, (model.sunFraction * 100).toInt())
+                } else {
+                    stringResource(R.string.dial_cd_sun_night, (model.sunFraction * 100).toInt())
+                }
+                // Ekran okuyucu için açıklama dakikada bir güncellensin (saniyede değil)
+                val a11y = remember(minuteKey, snap.kind, dialDesc, sunDesc) { "$dialDesc. $sunDesc" }
+
+                CircadianDial(
+                    model = model,
+                    reducedMotion = reducedMotion,
+                    modifier = Modifier
+                        .size(dialSize)
+                        .semantics {
+                            contentDescription = a11y
+                            if (snap.kind != null) {
+                                progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
+                            }
+                        }
+                ) {
+                    // Yazı boyutu en çok 1.3x ölçeklenir; halkanın dışına taşmasın
+                    val density = LocalDensity.current
+                    CompositionLocalProvider(
+                        LocalDensity provides Density(density.density, min(density.fontScale, 1.3f))
+                    ) {
+                        DialCenter(
+                            tk = tk,
+                            state = state,
+                            pct = pct,
+                            endLabel = endLabel,
+                            dialSize = dialSize,
+                            modifier = Modifier.clearAndSetSemantics { }
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+
+                SunRow(tk = tk, state = state)
+                Spacer(Modifier.height(14.dp))
+
+                // Eylemler
+                Actions(
+                    tk = tk,
+                    state = state,
+                    onStartFast = onStartFast,
+                    onFinish = {
+                        if (settings.showMoodAndNote) overlays.showFinishDialog = true
+                        else onEndFast(null, null, true)
+                    },
+                    onEditStart = { overlays.showEditStartDialog = true },
+                    onStopEating = onStopEating,
+                    onToggleTodayRest = onToggleTodayRest
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.phase_sheet_disclaimer),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.mutedText
-                )
-                Spacer(Modifier.height(12.dp))
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.height(360.dp)
-                ) {
-                    items(MetabolicPhase.entries, key = { it.index }) { phase ->
-                        val isCurrent = snap.currentPhase == phase
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isCurrent) colors.indigoSoft else colors.background,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isCurrent) colors.indigo else colors.cardBorder
-                            )
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "${phase.index}. ${phase.title}",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (isCurrent) colors.indigo else colors.text
-                                    )
-                                    Text(
-                                        text = phase.shortLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = colors.copper
-                                    )
-                                }
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = phase.summary,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = colors.mutedText
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
-    }
 
-    // Başlangıç Saati Düzeltme Diyaloğu
-    if (showEditStartDialog && active != null) {
-        val currentStart = Instant.ofEpochMilli(active.startEpochMs).atZone(zone)
-        val today = LocalDate.now(zone)
-        val initialDaysBack = when (currentStart.toLocalDate()) {
-            today -> 0
-            today.minusDays(1) -> 1
-            else -> 2
-        }
-        var daysBack by remember { mutableIntStateOf(initialDaysBack) }
-        var hour by remember { mutableIntStateOf(currentStart.hour) }
-        var minute by remember { mutableIntStateOf(currentStart.minute) }
-
-        AlertDialog(
-            onDismissRequest = { showEditStartDialog = false },
-            title = { Text(stringResource(R.string.edit_start_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(
-                            0 to R.string.edit_start_day_today,
-                            1 to R.string.edit_start_day_yesterday,
-                            2 to R.string.edit_start_day_two_days
-                        ).forEach { (offset, labelRes) ->
-                            FilterChip(
-                                selected = daysBack == offset,
-                                onClick = { daysBack = offset },
-                                label = { Text(stringResource(labelRes), maxLines = 1) }
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            TextButton(onClick = { hour = (hour + 1) % 24 }) { Text("+1s") }
-                            Text(
-                                text = String.format("%02d", hour),
-                                style = MaterialTheme.typography.headlineMedium
-                            )
-                            TextButton(onClick = { hour = (hour + 23) % 24 }) { Text("-1s") }
-                        }
-                        Text(":", style = MaterialTheme.typography.headlineMedium)
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            TextButton(onClick = { minute = (minute + 5) % 60 }) { Text("+5dk") }
-                            Text(
-                                text = String.format("%02d", minute),
-                                style = MaterialTheme.typography.headlineMedium
-                            )
-                            TextButton(onClick = { minute = (minute + 55) % 60 }) { Text("-5dk") }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val targetDate = today.minusDays(daysBack.toLong())
-                    val newMs = targetDate.atTime(hour, minute).atZone(zone).toInstant().toEpochMilli()
-                    onAdjustStart(newMs)
-                    showEditStartDialog = false
-                }) {
-                    Text(stringResource(R.string.action_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEditStartDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
+        // Çekmece tutamacı (alt, kaydırmanın dışında)
+        DrawerHandle(
+            tk = tk,
+            onOpen = { showDrawer = true },
+            modifier = Modifier.align(Alignment.BottomCenter)
         )
     }
 
-    // Oruç Bitişi: Opsiyonel Ruh Hali & Kısa Not
-    if (showFinishDialog) {
-        var selectedMood by remember { mutableStateOf<FastingMood?>(null) }
-        var noteText by remember { mutableStateOf("") }
+    HomeOverlays(
+        state = state,
+        overlays = overlays,
+        onEndFast = onEndFast,
+        onAdjustStart = onAdjustStart,
+        onSelectProtocol = onSelectProtocol
+    )
 
-        AlertDialog(
-            onDismissRequest = { showFinishDialog = false },
-            title = { Text(stringResource(R.string.finish_title)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = stringResource(
-                            R.string.finish_duration_summary,
-                            Format.compactHmFromMs(snap.elapsedMs)
-                        ),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.copper
-                    )
-                    Text(
-                        text = stringResource(R.string.finish_mood_label),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.mutedText
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FastingMood.entries.forEach { mood ->
-                            FilterChip(
-                                selected = selectedMood == mood,
-                                onClick = {
-                                    selectedMood = if (selectedMood == mood) null else mood
-                                },
-                                label = { Text(mood.label) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = noteText,
-                        onValueChange = { if (it.length <= 200) noteText = it },
-                        label = { Text(stringResource(R.string.finish_note_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onEndFast(selectedMood, noteText, false)
-                    showFinishDialog = false
-                }) {
-                    Text(stringResource(R.string.action_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    onEndFast(null, null, false)
-                    showFinishDialog = false
-                }) {
-                    Text(stringResource(R.string.action_skip))
-                }
+    if (showDrawer) {
+        PhasesHistorySheet(
+            state = state,
+            onDismiss = { showDrawer = false },
+            onOpenFullHistory = {
+                showDrawer = false
+                onOpenFullHistory()
             }
+        )
+    }
+    if (showLocation) {
+        LocationSheet(
+            state = state,
+            onDismiss = { showLocation = false },
+            onRequestGps = onRequestGpsLocation,
+            onSetManual = onSetManualLocation,
+            onOpenSettings = onOpenSettings
+        )
+    }
+}
+
+/** 1/720 (yarım derece) adımlara yuvarla: görünmeyen değişimlerde yeniden çizimi azaltır. */
+private fun quantize(v: Float): Float = Math.round(v.coerceIn(0f, 1f) * 720f) / 720f
+
+@Composable
+private fun TopBar(
+    tk: CircadianTokens,
+    settings: FasilaSettings,
+    hasUpdateAvailable: Boolean,
+    onLocation: () -> Unit,
+    onToggleTheme: () -> Unit,
+    onSettings: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val label = settings.cityName
+        // Kapsül kalan genişliğin tamamını kullanabilsin (eskiden Spacer ile yarı yarıya paylaşılıp "Konum · …" diye kesiliyordu).
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(24.dp))
+                .border(1.dp, tk.outline, RoundedCornerShape(24.dp))
+                .background(tk.surface)
+                .clickable(role = Role.Button, onClick = onLocation)
+                .minimumInteractiveComponentSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Filled.LocationOn, contentDescription = null, tint = tk.textMuted, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = tk.text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        }
+        Spacer(Modifier.width(8.dp))
+        val themeCd = stringResource(R.string.home_toggle_theme)
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClickLabel = themeCd, onClick = onToggleTheme)
+                .semantics { contentDescription = themeCd },
+            contentAlignment = Alignment.Center
+        ) {
+            Crescent(color = tk.textMuted, modifier = Modifier.size(22.dp))
+        }
+        val settingsCd = if (hasUpdateAvailable) {
+            stringResource(R.string.home_open_settings) + ", " + stringResource(R.string.home_update_badge)
+        } else {
+            stringResource(R.string.home_open_settings)
+        }
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onSettings)
+                .semantics { contentDescription = settingsCd },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.Settings, contentDescription = null, tint = tk.textMuted, modifier = Modifier.size(24.dp))
+            if (hasUpdateAvailable) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 10.dp, end = 10.dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(tk.ember)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Crescent(color: Color, modifier: Modifier) {
+    // İki daireden (dış r, iç 0.85r, merkezleri 0.55r arayla) oluşan simetrik hilal; Path.combine kullanılmaz.
+    Canvas(modifier = modifier) {
+        val r = size.minDimension / 2f
+        val d = 0.55f
+        val rho = 0.85f
+        val tipX = (d * d + 1f - rho * rho) / (2f * d)
+        val tipY = kotlin.math.sqrt(1f - tipX * tipX)
+        val outerStart = Math.toDegrees(kotlin.math.atan2(-tipY, tipX).toDouble()).toFloat()
+        val innerStart = Math.toDegrees(kotlin.math.atan2(tipY, tipX - d).toDouble()).toFloat()
+        val innerEnd = Math.toDegrees(kotlin.math.atan2(-tipY, tipX - d).toDouble()).toFloat() + 360f
+        // Şeklin yatay sınır kutusunu (x: -1 … tipX) ortala.
+        val cx = size.width / 2f + r * (1f - tipX) / 2f
+        val cy = size.height / 2f
+        val path = Path().apply {
+            arcTo(Rect(Offset(cx, cy), r), outerStart, -(360f - 2f * kotlin.math.abs(outerStart)), true)
+            arcTo(Rect(Offset(cx + d * r, cy), rho * r), innerStart, innerEnd - innerStart, false)
+            close()
+        }
+        drawPath(path, color)
+    }
+}
+
+@Composable
+private fun InfoChips(
+    tk: CircadianTokens,
+    protocolTitle: String,
+    showPhaseDetail: Boolean,
+    onProtocol: () -> Unit,
+    onPhaseDetail: () -> Unit
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Chip(tk, stringResource(R.string.home_protocol_chip, protocolTitle), onProtocol)
+        if (showPhaseDetail) {
+            Chip(tk, stringResource(R.string.home_phase_detail_chip), onPhaseDetail)
+        }
+    }
+}
+
+@Composable
+private fun Chip(tk: CircadianTokens, text: String, onClick: () -> Unit) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = tk.amber,
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .border(1.dp, tk.outline, RoundedCornerShape(20.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .minimumInteractiveComponentSize()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun DialCenter(
+    tk: CircadianTokens,
+    state: FasilaUiState,
+    pct: Int,
+    endLabel: String,
+    dialSize: androidx.compose.ui.unit.Dp,
+    modifier: Modifier = Modifier
+) {
+    val snap = state.timerSnapshot
+    val settings = state.settings
+    val zone = ZoneId.systemDefault()
+    val clockSp = (dialSize.value * 0.15f).coerceIn(30f, 48f).sp
+
+    val statusLabel = when {
+        snap.kind == SessionKind.FASTING && snap.isTargetReached -> stringResource(R.string.status_target_reached)
+        snap.kind == SessionKind.FASTING -> stringResource(
+            R.string.home_status_fasting_group,
+            PhaseGroup.atElapsedMs(snap.elapsedMs).title.uppercase(trLocale)
+        )
+        snap.kind == SessionKind.EATING && snap.isTargetReached -> stringResource(R.string.status_eat_done)
+        snap.kind == SessionKind.EATING -> stringResource(R.string.status_eating)
+        state.isTodayRestDay -> stringResource(R.string.status_rest_day)
+        else -> stringResource(R.string.status_idle)
+    }
+    val clock = when (snap.kind) {
+        SessionKind.FASTING, SessionKind.EATING ->
+            if (snap.isTargetReached) "+" + Format.clockHms(snap.overtimeMs) else Format.clockHms(snap.remainingMs)
+        null -> if (settings.protocol.isCircadian) {
+            Format.timeOnly(state.circadianSchedule.todaySunsetMs, zone) + ":00"
+        } else {
+            val fh = if (settings.protocol == FastingProtocol.CUSTOM) settings.customFastHours else settings.protocol.defaultFastHours
+            "%02d:00:00".format(trLocale, fh)
+        }
+    }
+    val secIdx = clock.lastIndexOf(':')
+    val annotated = buildAnnotatedString {
+        append(clock.substring(0, secIdx))
+        withStyle(SpanStyle(color = tk.textMuted)) { append(clock.substring(secIdx)) }
+    }
+    val sub = when (snap.kind) {
+        null -> if (settings.protocol.isCircadian) settings.cityName else settings.protocol.title
+        else -> if (snap.isTargetReached) {
+            stringResource(R.string.label_overtime, Format.compactHmFromMs(snap.overtimeMs))
+        } else {
+            stringResource(R.string.home_end_at_progress, endLabel, pct)
+        }
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.padding(horizontal = 24.dp)) {
+        Text(
+            text = statusLabel,
+            style = MaterialTheme.typography.labelMedium,
+            letterSpacing = 1.4.sp,
+            color = if (snap.kind == SessionKind.EATING) tk.eat else tk.amber,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = annotated,
+            fontSize = clockSp,
+            fontWeight = FontWeight.Bold,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            color = tk.text,
+            maxLines = 1
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = sub,
+            style = MaterialTheme.typography.bodyMedium,
+            color = tk.textMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun SunRow(tk: CircadianTokens, state: FasilaUiState) {
+    val zone = ZoneId.systemDefault()
+    val s = state.settings
+    val day = remember(state.nowEpochMs / 3_600_000L, s.latitude, s.longitude) {
+        Instant.ofEpochMilli(state.nowEpochMs).atZone(zone).toLocalDate()
+    }
+    val times = remember(day, s.latitude, s.longitude) {
+        val sun = SolarCalculator.calculate(day, s.latitude, s.longitude, zone)
+        Triple(sun.sunriseEpochMs, SolarCalculator.solarNoonMs(day, s.longitude, zone), sun.sunsetEpochMs)
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        SunCell(tk, stringResource(R.string.home_sunrise), Format.timeOnly(times.first, zone), false)
+        SunCell(tk, stringResource(R.string.home_solar_noon), Format.timeOnly(times.second, zone), true)
+        SunCell(tk, stringResource(R.string.home_sunset), Format.timeOnly(times.third, zone), false)
+    }
+}
+
+@Composable
+private fun SunCell(tk: CircadianTokens, label: String, time: String, emphasized: Boolean) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (emphasized) tk.text else tk.textMuted
+        )
+        Text(
+            text = time,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (emphasized) tk.text else tk.textMuted,
+            fontWeight = if (emphasized) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun Actions(
+    tk: CircadianTokens,
+    state: FasilaUiState,
+    onStartFast: () -> Unit,
+    onFinish: () -> Unit,
+    onEditStart: () -> Unit,
+    onStopEating: () -> Unit,
+    onToggleTodayRest: () -> Unit
+) {
+    val snap = state.timerSnapshot
+    val isCircadian = state.settings.protocol.isCircadian
+    val active = state.activeSession
+    val restLabel = stringResource(
+        if (state.isTodayRestDay) R.string.action_unmark_rest_today else R.string.action_mark_rest_today
+    )
+    val primaryIsRest = isCircadian && snap.kind != SessionKind.FASTING
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val primaryColors = ButtonDefaults.buttonColors(containerColor = tk.ember, contentColor = tk.onAccent)
+        val primaryMod = Modifier.weight(1f).heightIn(min = 54.dp)
+        when {
+            snap.kind == SessionKind.FASTING -> Button(
+                onClick = onFinish, shape = RoundedCornerShape(27.dp), colors = primaryColors, modifier = primaryMod
+            ) {
+                Text(
+                    stringResource(if (isCircadian) R.string.action_end_fast_early else R.string.action_end_fast),
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold
+                )
+            }
+            !isCircadian -> Button(
+                onClick = onStartFast, shape = RoundedCornerShape(27.dp), colors = primaryColors, modifier = primaryMod
+            ) {
+                Text(
+                    stringResource(if (snap.kind == SessionKind.EATING) R.string.action_start_fast_early else R.string.action_start_fast),
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold
+                )
+            }
+            else -> OutlinedButton(
+                onClick = onToggleTodayRest, shape = RoundedCornerShape(27.dp), modifier = primaryMod
+            ) {
+                Text(restLabel, color = tk.amber, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        if (active != null && !isCircadian) {
+            val cd = stringResource(R.string.home_edit_start_cd)
+            Box(
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, tk.outline, CircleShape)
+                    .background(tk.surface)
+                    .clickable(role = Role.Button, onClick = onEditStart)
+                    .semantics { contentDescription = cd },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Edit, contentDescription = null, tint = tk.amber, modifier = Modifier.size(22.dp))
+            }
+        }
+    }
+    // İkincil eylemler
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!primaryIsRest && (isCircadian || snap.kind == null)) {
+            TextButton(onClick = onToggleTodayRest) {
+                Text(restLabel, color = tk.textMuted, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        if (snap.kind == SessionKind.EATING && !isCircadian) {
+            TextButton(onClick = onStopEating) {
+                Text(stringResource(R.string.action_stop_eating), color = tk.textMuted, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerHandle(tk: CircadianTokens, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val cd = stringResource(R.string.home_drawer_handle)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .semantics(mergeDescendants = true) { contentDescription = cd }
+            .clickable(role = Role.Button, onClick = onOpen)
+            .draggable(
+                state = rememberDraggableState { },
+                orientation = Orientation.Vertical,
+                onDragStopped = { velocity -> if (velocity < -300f) onOpen() }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .width(44.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(tk.textMuted.copy(alpha = 0.6f))
         )
     }
 }

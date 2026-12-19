@@ -19,6 +19,7 @@
     <string name="status_rest_day">MOLA GÜNÜ</string>
 
     <string name="action_start_fast">Orucu Başlat</string>
+    <string name="action_phase_detail">Faz Detayı</string>
     <string name="action_end_fast">Orucu Bitir</string>
     <string name="action_start_fast_early">Oruca Erken Başla</string>
     <string name="action_stop_eating">Pencereyi Kapat</string>
@@ -179,6 +180,7 @@
     <string name="reset_confirm_title">Ayarlar Sıfırlansın mı?</string>
     <string name="reset_confirm_body">Tüm uygulama ayarları varsayılana döner; oruç geçmişiniz ve mola günleriniz silinmez.</string>
 
+    <string name="about_district_credit">İlçe adı, en yakın ilçe merkezine göre yaklaşık bulunur; sınır boylarında komşu ilçe çıkabilir. Veri: GeoNames (geonames.org), CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); ADM2 kayıtları işlendi, il adları uygulamadaki yazımla eşlendi. Eşleşme cihazda yapılır, koordinat ağa gitmez. Eşleşme yoksa (ör. yurt dışı) koordinat telefonun adres servisine (Geocoder) gönderilir.</string>
     <string name="pref_version">Sürüm %1$s</string>
     <string name="pref_auto_update">Açılışta güncellemeleri sessizce denetle</string>
     <string name="pref_auto_update_sub">Günde en fazla bir kez yeni sürüm kontrolü yapar</string>
@@ -247,4 +249,52 @@
     <string name="msg_location_updated">Konum güncellendi: %1$s</string>
     <string name="msg_location_failed">Konum alınamadı; şehir seçimini kullanabilirsiniz.</string>
     <string name="msg_test_alert_sent">Tam ekran geçiş bildirimi tetiklendi.</string>
+    <!-- Yeni OLED ana ekran -->
+    <string name="home_end_at_progress">Bitiş %1$s · %%%2$d</string>
+    <string name="home_status_fasting_group">ORUÇ · %1$s</string>
+    <string name="home_sunrise">Doğuş</string>
+    <string name="home_solar_noon">Güneş Öğlesi</string>
+    <string name="home_sunset">Batış</string>
+    <string name="home_drawer_handle">Fazlar ve Geçmiş</string>
+    <string name="home_open_settings">Ayarlar</string>
+    <string name="home_toggle_theme">Tema: koyu / açık</string>
+    <string name="home_edit_start_cd">Başlangıç saatini düzenle</string>
+    <string name="home_update_badge">Güncelleme var</string>
+    <string name="home_back">Geri</string>
+    <string name="home_protocol_chip">%1$s ›</string>
+    <string name="home_phase_detail_chip">Evre detayı ›</string>
+    <string name="dial_cd_fasting">Oruç: %1$s kaldı, yüzde %2$d tamamlandı, bitiş %3$s</string>
+    <string name="dial_cd_eating">Yeme penceresi: %1$s kaldı, bitiş %2$s</string>
+    <string name="dial_cd_idle">Aktif oruç yok</string>
+    <string name="dial_cd_sun_day">Güneş gündüz yayında, gün ilerlemesi yüzde %1$d</string>
+    <string name="dial_cd_sun_night">Güneş geceyi geçiyor, gece ilerlemesi yüzde %1$d</string>
+
+    <!-- Fazlar ve Geçmiş çekmecesi -->
+    <string name="drawer_title">Fazlar ve Geçmiş</string>
+    <string name="drawer_phase_flow">FAZ AKIŞI</string>
+    <string name="drawer_phase_active">Aktif</string>
+    <string name="drawer_hours_range">%1$d–%2$d sa</string>
+    <string name="drawer_weekly">HAFTALIK TUTARLILIK</string>
+    <string name="drawer_weekly_avg">Ort. %1$s</string>
+    <string name="drawer_target_line">%1$d s</string>
+    <string name="drawer_recent">GEÇMİŞ KAYITLAR</string>
+    <string name="drawer_recent_empty">Henüz tamamlanmış oruç yok.</string>
+    <string name="drawer_all_history">Tüm geçmiş</string>
+    <string name="drawer_done_cd">Hedef tamamlandı</string>
+    <string name="drawer_partial_cd">Hedefe ulaşılmadı</string>
+    <string name="drawer_today">Bugün</string>
+    <string name="drawer_yesterday">Dün</string>
+
+    <!-- Konum sayfası (elle enlem/boylam) -->
+    <string name="loc_sheet_title">Konum</string>
+    <string name="loc_current">%1$s · %2$s, %3$s</string>
+    <string name="loc_auto_button">Konumu otomatik bul</string>
+    <string name="loc_manual_title">Elle enlem / boylam</string>
+    <string name="loc_lat_label">Enlem (-90…90)</string>
+    <string name="loc_lon_label">Boylam (-180…180)</string>
+    <string name="loc_save_manual">Bu koordinatı kullan</string>
+    <string name="loc_invalid">Geçerli bir enlem ve boylam girin.</string>
+    <string name="loc_custom_name">Özel konum</string>
+    <string name="loc_pick_city">Şehir listesinden seç (Ayarlar)</string>
+    <string name="loc_permission_hint">Konum izni verilmediyse izin vermeden de koordinat girebilirsiniz.</string>
 </resources>

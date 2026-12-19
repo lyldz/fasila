@@ -75,6 +75,9 @@ class AlarmReceiver : BroadcastReceiver() {
                         FasilaApp.syncSystemSurfaces(appCtx)
                     }
                 }
+            } catch (e: Exception) {
+                // Yakalanmayan istisna süreci çökertmesin; hatayı görünür kıl.
+                android.util.Log.e("FasilaReceiver", "alıcı işi başarısız", e)
             } finally {
                 pending.finish()
             }
@@ -121,6 +124,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     }
                 }
                 FasilaApp.syncSystemSurfaces(appCtx)
+            } catch (e: Exception) {
+                // Yakalanmayan istisna süreci çökertmesin; hatayı görünür kıl.
+                android.util.Log.e("FasilaReceiver", "alıcı işi başarısız", e)
             } finally {
                 pending.finish()
             }
@@ -151,6 +157,9 @@ class SystemEventsReceiver : BroadcastReceiver() {
         FasilaApp.appScope.launch {
             try {
                 FasilaApp.syncSystemSurfaces(context.applicationContext)
+            } catch (e: Exception) {
+                // Yakalanmayan istisna süreci çökertmesin; hatayı görünür kıl.
+                android.util.Log.e("FasilaReceiver", "alıcı işi başarısız", e)
             } finally {
                 pending.finish()
             }
@@ -163,7 +172,13 @@ class SystemEventsReceiver : BroadcastReceiver() {
             Intent.ACTION_DATE_CHANGED,
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
-            Intent.ACTION_MY_PACKAGE_REPLACED
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            // Tam alarm izni verildi/geri alındı: alarmlar doğru türle (tam/yaklaşık) yeniden kurulur.
+            ACTION_EXACT_ALARM_PERMISSION_STATE_CHANGED
         )
+
+        /** AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED (API 31+) */
+        const val ACTION_EXACT_ALARM_PERMISSION_STATE_CHANGED =
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
     }
 }
