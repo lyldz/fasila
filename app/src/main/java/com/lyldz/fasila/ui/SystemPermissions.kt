@@ -108,6 +108,7 @@ fun openFullScreenIntentSettings(context: Context) {
             Uri.parse("package:${context.packageName}")
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
+            .onFailure { android.util.Log.w("FasilaPerm", "ayar ekranı açılamadı", it) }
     }
 }
 
@@ -118,6 +119,7 @@ fun openExactAlarmSettings(context: Context) {
             Uri.parse("package:${context.packageName}")
         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }
+            .onFailure { android.util.Log.w("FasilaPerm", "ayar ekranı açılamadı", it) }
     }
 }
 

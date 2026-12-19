@@ -75,6 +75,9 @@ class AlarmReceiver : BroadcastReceiver() {
                         FasilaApp.syncSystemSurfaces(appCtx)
                     }
                 }
+            } catch (e: Exception) {
+                // Yakalanmayan istisna süreci çökertmesin; hatayı görünür kıl.
+                android.util.Log.e("FasilaReceiver", "alıcı işi başarısız", e)
             } finally {
                 pending.finish()
             }
@@ -121,6 +124,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     }
                 }
                 FasilaApp.syncSystemSurfaces(appCtx)
+            } catch (e: Exception) {
+                // Yakalanmayan istisna süreci çökertmesin; hatayı görünür kıl.
+                android.util.Log.e("FasilaReceiver", "alıcı işi başarısız", e)
             } finally {
                 pending.finish()
             }
@@ -151,6 +157,9 @@ class SystemEventsReceiver : BroadcastReceiver() {
         FasilaApp.appScope.launch {
             try {
                 FasilaApp.syncSystemSurfaces(context.applicationContext)
+            } catch (e: Exception) {
+                // Yakalanmayan istisna süreci çökertmesin; hatayı görünür kıl.
+                android.util.Log.e("FasilaReceiver", "alıcı işi başarısız", e)
             } finally {
                 pending.finish()
             }

@@ -139,7 +139,7 @@ class FasilaTileService : TileService() {
         fun requestRefresh(context: Context) {
             runCatching {
                 requestListeningState(context, ComponentName(context, FasilaTileService::class.java))
-            }
+            }.onFailure { android.util.Log.w("FasilaTile", "tile yenilenemedi", it) }
         }
     }
 }
