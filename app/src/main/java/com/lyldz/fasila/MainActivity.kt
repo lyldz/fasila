@@ -193,7 +193,7 @@ class MainActivity : ComponentActivity() {
                                 activeUndoJob?.cancel()
                                 snackbarHostState.currentSnackbarData?.dismiss()
                                 activeUndoJob = launch {
-                                    val result = withTimeoutOrNull(3_000L) {
+                                    val result = withTimeoutOrNull(8_000L) {
                                         snackbarHostState.showSnackbar(
                                             message = context.getString(R.string.msg_fast_saved_undo),
                                             actionLabel = context.getString(R.string.action_undo),
