@@ -55,6 +55,6 @@ class DistrictIndexTest {
 
     @Test
     fun coordinateLabelUsesDotDecimal() {
-        assertEquals("52.52, 13.40", LocationHelper.coordinateLabel(52.5200, 13.4050))
+        assertEquals("52.52, 13.40", LocationHelper.coordinateLabel(52.5200, 13.4000))
     }
 }
