@@ -52,7 +52,6 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTop"
-            android:showOnLockScreen="true"
             android:taskAffinity=""
             android:theme="@style/Theme.Fasila.Alert" />
 
@@ -76,7 +75,7 @@
 
         <receiver
             android:name=".notify.SystemEventsReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.DATE_CHANGED" />
