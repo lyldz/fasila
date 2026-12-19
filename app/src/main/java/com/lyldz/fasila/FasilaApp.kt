@@ -58,23 +58,27 @@ class FasilaApp : Application() {
                 val settingsStore = SettingsStore(appCtx)
                 val settings = settingsStore.current()
                 // Kullanıcı konumu elle seçtiyse (useGpsLocation=false) asla ezme.
-                if (!settings.onboarded || !settings.protocol.isCircadian || !settings.useGpsLocation) return@launch
+                if (!settings.onboarded || !settings.useGpsLocation) return@launch
                 if (!LocationHelper.hasLocationPermission(appCtx)) return@launch
 
-                lastAutoLocationMs = nowMs
                 val resolved = LocationHelper.fetchCurrentLocation(appCtx) ?: return@launch
-                if (
-                    LocationHelper.hasMeaningfulShift(
-                        settings.latitude,
-                        settings.longitude,
-                        resolved.latitude,
-                        resolved.longitude
-                    ) || resolved.displayName != settings.cityName
-                ) {
+                // Geocoder ilçeyi bu sefer çözemediyse (çevrimdışı vb.) 3 saat beklemeden kısa süre sonra tekrar dene.
+                lastAutoLocationMs = if (resolved.districtResolved) nowMs
+                else nowMs - AUTO_LOCATION_MIN_INTERVAL_MS + 5 * 60_000L
+                val shifted = LocationHelper.hasMeaningfulShift(
+                    settings.latitude,
+                    settings.longitude,
+                    resolved.latitude,
+                    resolved.longitude
+                )
+                // Yer değişmedi ve şimdi yalnızca il çözüldüyse, eski (ilçeli) etiketi il adıyla ezme.
+                val keepOldLabel = !shifted && !resolved.districtResolved && settings.cityName.contains(" · ")
+                val newName = if (keepOldLabel) settings.cityName else resolved.displayName
+                if (shifted || newName != settings.cityName) {
                     settingsStore.update {
                         it.copy(
                             useGpsLocation = true,
-                            cityName = resolved.displayName,
+                            cityName = newName,
                             latitude = resolved.latitude,
                             longitude = resolved.longitude
                         )

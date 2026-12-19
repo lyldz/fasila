@@ -307,7 +307,7 @@ private fun TopBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         val label = if (settings.useGpsLocation) {
-            stringResource(R.string.home_location_auto)
+            stringResource(R.string.home_location_gps, settings.cityName)
         } else {
             stringResource(R.string.home_location_manual, settings.cityName)
         }
