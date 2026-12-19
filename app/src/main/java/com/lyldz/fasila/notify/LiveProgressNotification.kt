@@ -21,6 +21,8 @@ import com.lyldz.fasila.core.LiveSegments
 @RequiresApi(36)
 internal object LiveProgressNotification {
 
+    private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
+
     fun canPromote(context: Context): Boolean {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
         return nm.canPostPromotedNotifications()
@@ -72,7 +74,8 @@ internal object LiveProgressNotification {
             .setUsesChronometer(true)
             .setChronometerCountDown(countDown)
             .setStyle(style)
-            .setRequestPromotedOngoing(canPromote(context))
+            // API 36.0 SDK'sında setRequestPromotedOngoing yok; platformun okuduğu extra anahtarı doğrudan yazılır.
+            .addExtras(android.os.Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, canPromote(context)) })
 
         val icon = Icon.createWithResource(context, R.drawable.ic_stat_fasila)
         actions.endFast?.let {
