@@ -6,6 +6,7 @@ import android.content.Intent
 import com.lyldz.fasila.FasilaApp
 import com.lyldz.fasila.core.FastingProtocol
 import com.lyldz.fasila.core.MetabolicPhase
+import com.lyldz.fasila.core.SessionKind
 import com.lyldz.fasila.data.FasilaDatabase
 import com.lyldz.fasila.data.FasilaRepository
 import com.lyldz.fasila.data.SessionEntity
@@ -24,6 +25,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val targetMs = intent.getLongExtra(TransitionAlertActivity.EXTRA_TARGET_MS, 0L)
         val city = intent.getStringExtra(TransitionAlertActivity.EXTRA_CITY)
         val phaseIndex = intent.getIntExtra(AlertScheduler.EXTRA_PHASE_INDEX, -1)
+        val sessionId = intent.getLongExtra(AlertScheduler.EXTRA_SESSION_ID, -1L)
 
         FasilaApp.appScope.launch {
             try {
@@ -39,7 +41,7 @@ class AlarmReceiver : BroadcastReceiver() {
                         val nowMs = System.currentTimeMillis()
                         val todayEpoch = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault())
                             .toLocalDate().toEpochDay()
-                        val isRestToday = dao.getAllRestDays().any { it.epochDay == todayEpoch }
+                        val isRestToday = dao.isRestDay(todayEpoch)
 
                         if (settings.protocol.isCircadian) {
                             repo.syncCircadianState(nowMs)
@@ -59,20 +61,23 @@ class AlarmReceiver : BroadcastReceiver() {
                                 cityName = city ?: settings.cityName
                             )
                         }
-                        FasilaApp.syncSystemSurfaces(appCtx)
+                        FasilaApp.syncSystemSurfacesNow(appCtx)
                     }
                     AlertScheduler.ACTION_PHASE_ALARM -> {
                         val active = dao.getActiveSession()
-                        if (settings.phaseNotificationsEnabled && active != null) {
-                            val phase = MetabolicPhase.entries.firstOrNull { it.index == phaseIndex }
-                            if (phase != null) {
+                        if (settings.phaseNotificationsEnabled && active != null &&
+                            active.id == sessionId && active.startEpochMs == startMs &&
+                            active.phaseType == SessionKind.FASTING.name
+                        ) {
+                            val phase = MetabolicPhase.atElapsedMs(System.currentTimeMillis() - startMs)
+                            if (phase.index == phaseIndex) {
                                 Notifier.showPhaseNotification(appCtx, phase)
                             }
-                            AlertScheduler.rescheduleAll(appCtx, settings, active)
                         }
+                        FasilaApp.syncSystemSurfacesNow(appCtx)
                     }
                     AlertScheduler.ACTION_LIVE_TICK -> {
-                        FasilaApp.syncSystemSurfaces(appCtx)
+                        FasilaApp.syncSystemSurfacesNow(appCtx)
                     }
                 }
             } catch (e: Exception) {
@@ -123,7 +128,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
                         Notifier.cancelTransitionAlert(appCtx)
                     }
                 }
-                FasilaApp.syncSystemSurfaces(appCtx)
+                FasilaApp.syncSystemSurfacesNow(appCtx)
             } catch (e: Exception) {
                 // Yakalanmayan istisna süreci çökertmesin; hatayı görünür kıl.
                 android.util.Log.e("FasilaReceiver", "alıcı işi başarısız", e)
@@ -156,7 +161,7 @@ class SystemEventsReceiver : BroadcastReceiver() {
 
         FasilaApp.appScope.launch {
             try {
-                FasilaApp.syncSystemSurfaces(context.applicationContext)
+                FasilaApp.syncSystemSurfacesNow(context.applicationContext)
             } catch (e: Exception) {
                 // Yakalanmayan istisna süreci çökertmesin; hatayı görünür kıl.
                 android.util.Log.e("FasilaReceiver", "alıcı işi başarısız", e)
@@ -173,7 +178,7 @@ class SystemEventsReceiver : BroadcastReceiver() {
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
-            // Tam alarm izni verildi/geri alındı: alarmlar doğru türle (tam/yaklaşık) yeniden kurulur.
+            // The system sends this broadcast when exact alarm access is granted.
             ACTION_EXACT_ALARM_PERMISSION_STATE_CHANGED
         )
 

@@ -8,9 +8,10 @@ object Version {
             .substringBefore('+')
         val parts = cleaned.split('.')
         if (parts.isEmpty() || parts.size > 3) return null
-        val major = parts.getOrNull(0)?.toIntOrNull() ?: return null
-        val minor = parts.getOrNull(1)?.toIntOrNull() ?: 0
-        val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
+        val numbers = parts.map { it.toIntOrNull() ?: return null }
+        val major = numbers[0]
+        val minor = numbers.getOrElse(1) { 0 }
+        val patch = numbers.getOrElse(2) { 0 }
         if (major < 0 || minor < 0 || patch < 0) return null
         return Triple(major, minor, patch)
     }

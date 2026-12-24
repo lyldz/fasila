@@ -65,4 +65,14 @@ class StatsCalculatorTest {
         assertEquals(DayHeatStatus.REST_DAY, heatmap[LocalDate.of(2026, 5, 3)])
         assertEquals(DayHeatStatus.NONE, heatmap[LocalDate.of(2026, 5, 4)])
     }
+
+    @Test
+    fun sparseHistorySeparatesStreaksAcrossEmptyDays() {
+        val today = LocalDate.of(2026, 5, 10)
+        val records = listOf(fastEndingOn(today.minusDays(2), 16), fastEndingOn(today, 16))
+        val restDays = setOf(LocalDate.MIN.toEpochDay(), today.minusDays(1).toEpochDay())
+        val stats = StatsCalculator.calculate(records, restDays, StreakRule.TARGET_100, today, zone)
+        assertEquals(2, stats.longestStreak)
+        assertEquals(2, stats.activeStreak)
+    }
 }

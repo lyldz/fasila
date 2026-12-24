@@ -244,7 +244,8 @@
     <string name="msg_fast_saved_undo">Oruç kaydedildi</string>
     <string name="msg_backup_exported">Yedek dışa aktarıldı.</string>
     <string name="msg_backup_imported">Yedek başarıyla geri yüklendi.</string>
-    <string name="msg_backup_failed">Yedek dosyası okunamadı veya geçersiz.</string>
+    <string name="msg_backup_failed">Yedekleme işlemi tamamlanamadı.</string>
+    <string name="backup_import_confirm">Seçtiğiniz yedek mevcut oruç geçmişinizin, mola günlerinizin ve ayarlarınızın yerini alacak.</string>
     <string name="msg_settings_reset">Ayarlar varsayılana döndürüldü.</string>
     <string name="msg_location_updated">Konum güncellendi: %1$s</string>
     <string name="msg_location_failed">Konum alınamadı; şehir seçimini kullanabilirsiniz.</string>

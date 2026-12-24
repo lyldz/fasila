@@ -8,6 +8,7 @@ import com.lyldz.fasila.core.SessionKind
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.time.LocalDate
 
 data class BackupPayload(
     val schemaVersion: Int,
@@ -68,24 +69,25 @@ object Backup {
         }
         return runCatching {
             val root = JSONObject(raw)
-            val app = root.optString("app", "")
-            if (app.isNotBlank() && app != "fasila") return null
-            val schema = root.optInt("schemaVersion", SCHEMA_VERSION)
-            if (schema <= 0 || schema > SCHEMA_VERSION + 2) return null
+            if (root.getString("app") != "fasila") return null
+            val schema = root.getInt("schemaVersion")
+            if (schema != SCHEMA_VERSION) return null
 
-            val settingsObj = root.optJSONObject("settings") ?: JSONObject()
+            val settingsObj = root.getJSONObject("settings")
             val settings = settingsFromJson(settingsObj).sanitized()
 
-            val sessionsArr = root.optJSONArray("sessions") ?: JSONArray()
+            val sessionsArr = root.getJSONArray("sessions")
             val sessions = mutableListOf<SessionEntity>()
             var activeSeen = false
             for (i in 0 until sessionsArr.length()) {
-                val obj = sessionsArr.optJSONObject(i) ?: continue
-                val start = obj.optLong("startEpochMs", -1L)
-                if (start <= 0L) continue
-                val end: Long? = if (obj.isNull("endEpochMs")) null else obj.optLong("endEpochMs", -1L).takeIf { it > start }
+                val obj = sessionsArr.getJSONObject(i)
+                val start = obj.getLong("startEpochMs")
+                val end = if (obj.has("endEpochMs") && obj.isNull("endEpochMs")) null
+                else obj.getLong("endEpochMs")
+                if (start <= 0L || start > Long.MAX_VALUE - 168L * 3_600_000L) return null
+                if (end != null && end <= start) return null
                 if (end == null) {
-                    if (activeSeen) continue
+                    if (activeSeen) return null
                     activeSeen = true
                 }
                 val targetMin = obj.optInt("targetMinutes", 16 * 60).coerceIn(60, 168 * 60)
@@ -117,13 +119,14 @@ object Backup {
                 )
             }
 
-            val restArr = root.optJSONArray("restDays") ?: JSONArray()
+            val restArr = root.getJSONArray("restDays")
             val restDays = mutableListOf<RestDayEntity>()
             val seenDays = mutableSetOf<Long>()
             for (i in 0 until restArr.length()) {
-                val obj = restArr.optJSONObject(i) ?: continue
-                val epochDay = obj.optLong("epochDay", Long.MIN_VALUE)
-                if (epochDay <= 0L || !seenDays.add(epochDay)) continue
+                val obj = restArr.getJSONObject(i)
+                val epochDay = obj.getLong("epochDay")
+                if (epochDay !in LocalDate.MIN.toEpochDay()..LocalDate.MAX.toEpochDay()) return null
+                if (!seenDays.add(epochDay)) return null
                 val note = obj.optString("note", "").trim().take(200).ifEmpty { null }
                 val createdAt = obj.optLong("createdAtMs", System.currentTimeMillis()).coerceAtLeast(1L)
                 restDays.add(RestDayEntity(epochDay = epochDay, note = note, createdAtMs = createdAt))
@@ -188,6 +191,7 @@ object Backup {
         put("themeModeId", s.themeModeId)
         put("showMoodAndNote", s.showMoodAndNote)
         put("autoUpdateCheck", s.autoUpdateCheck)
+        put("circadianSkippedUntilMs", s.circadianSkippedUntilMs)
         put("onboarded", s.onboarded)
     }
 
@@ -218,6 +222,7 @@ object Backup {
             themeModeId = obj.optString("themeModeId", d.themeModeId),
             showMoodAndNote = obj.optBoolean("showMoodAndNote", d.showMoodAndNote),
             autoUpdateCheck = obj.optBoolean("autoUpdateCheck", d.autoUpdateCheck),
+            circadianSkippedUntilMs = obj.optLong("circadianSkippedUntilMs", d.circadianSkippedUntilMs),
             onboarded = obj.optBoolean("onboarded", true)
         )
     }

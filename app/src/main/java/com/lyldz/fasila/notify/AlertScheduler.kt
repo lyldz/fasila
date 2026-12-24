@@ -11,6 +11,7 @@ import com.lyldz.fasila.core.SessionKind
 import com.lyldz.fasila.core.SolarCalculator
 import com.lyldz.fasila.data.FasilaSettings
 import com.lyldz.fasila.data.SessionEntity
+import com.lyldz.fasila.data.targetEpochMs
 import java.time.ZoneId
 
 object AlertScheduler {
@@ -18,7 +19,6 @@ object AlertScheduler {
     private const val REQ_TRANSITION = 2001
     private const val REQ_PHASE = 2002
     private const val REQ_LIVE_TICK = 2003
-    private const val PAST_GUARD_MS = 5_000L
     private const val LIVE_TICK_MIN_GUARD_MS = 30_000L
     private const val LIVE_TICK_INTERVAL_MS = 15L * 60_000L
 
@@ -26,6 +26,7 @@ object AlertScheduler {
     const val ACTION_PHASE_ALARM = "com.lyldz.fasila.ACTION_PHASE_ALARM"
     const val ACTION_LIVE_TICK = "com.lyldz.fasila.ACTION_LIVE_TICK"
     const val EXTRA_PHASE_INDEX = "extra_phase_index"
+    const val EXTRA_SESSION_ID = "extra_session_id"
 
     fun rescheduleAll(
         context: Context,
@@ -40,7 +41,7 @@ object AlertScheduler {
         val liveTickCandidates = mutableListOf<Long>()
 
         if (active != null) {
-            val targetMs = active.startEpochMs + active.targetMinutes * 60_000L
+            val targetMs = active.targetEpochMs(settings, ZoneId.systemDefault())
             val kind = if (active.phaseType == SessionKind.EATING.name) {
                 if (FastingProtocol.fromId(active.protocolId).isCircadian) {
                     TransitionKind.CIRCADIAN_SUNSET.name
@@ -51,7 +52,7 @@ object AlertScheduler {
                 TransitionKind.FAST_DONE.name
             }
 
-            if (targetMs > nowMs + PAST_GUARD_MS) {
+            if (targetMs > nowMs) {
                 val intent = buildTransitionIntent(
                     context = context,
                     settings = settings,
@@ -77,9 +78,11 @@ object AlertScheduler {
                     if (phaseMs + 2_000L > nowMs + LIVE_TICK_MIN_GUARD_MS) {
                         liveTickCandidates.add(phaseMs + 2_000L)
                     }
-                    if (settings.phaseNotificationsEnabled && phaseMs > nowMs + PAST_GUARD_MS) {
+                    if (settings.phaseNotificationsEnabled && phaseMs > nowMs) {
                         val phaseIntent = Intent(context, AlarmReceiver::class.java).apply {
                             action = ACTION_PHASE_ALARM
+                            putExtra(EXTRA_SESSION_ID, active.id)
+                            putExtra(TransitionAlertActivity.EXTRA_START_MS, active.startEpochMs)
                             putExtra(EXTRA_PHASE_INDEX, nextPhase.index)
                         }
                         scheduleAt(context, REQ_PHASE, phaseMs, phaseIntent, settings.preferExactAlarm)
@@ -96,7 +99,7 @@ object AlertScheduler {
                 sunsetOffsetMin = settings.sunsetOffsetMin,
                 sunriseOffsetMin = settings.sunriseOffsetMin
             )
-            if (!sched.isCurrentlyFastingWindow && sched.windowEndMs > nowMs + PAST_GUARD_MS) {
+            if (!sched.isCurrentlyFastingWindow && sched.windowEndMs > nowMs) {
                 val intent = buildTransitionIntent(
                     context = context,
                     settings = settings,
