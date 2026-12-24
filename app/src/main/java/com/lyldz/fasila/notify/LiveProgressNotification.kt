@@ -68,7 +68,7 @@ internal object LiveProgressNotification {
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setShowWhen(true)
             .setWhen(whenMs)
             .setUsesChronometer(true)

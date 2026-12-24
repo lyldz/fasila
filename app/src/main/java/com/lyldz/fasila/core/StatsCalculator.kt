@@ -32,7 +32,8 @@ data class CompletedFastRecord(
     val protocolId: String
 ) {
     val durationMinutes: Int
-        get() = ((endEpochMs - startEpochMs).coerceAtLeast(0L) / 60_000L).toInt()
+        get() = ((endEpochMs - startEpochMs).coerceAtLeast(0L) / 60_000L)
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 }
 
 data class FastingStats(
@@ -110,23 +111,19 @@ object StatsCalculator {
 
         // En uzun ve aktif seri (Mola / Joker günü köprüleme destekli: mola günleri seriyi bozmaz)
         val todayEpoch = today.toEpochDay()
-        val earliestDay = (completedDaySet + restEpochDays).minOrNull() ?: todayEpoch
+        val occupiedDays = (completedDaySet + restEpochDays).filter { it <= todayEpoch }.sorted()
+        val earliestDay = occupiedDays.firstOrNull() ?: todayEpoch
 
         var longestStreak = 0
         var currentRun = 0
-        for (day in earliestDay..todayEpoch) {
-            when {
-                completedDaySet.contains(day) -> {
-                    currentRun++
-                    if (currentRun > longestStreak) longestStreak = currentRun
-                }
-                restEpochDays.contains(day) -> {
-                    // Mola günü seriyi kırmaz, ama yeni gün eklemez (köprü kurar).
-                }
-                else -> {
-                    currentRun = 0
-                }
+        var previousDay: Long? = null
+        for (day in occupiedDays) {
+            if (previousDay != day - 1L) currentRun = 0
+            if (day in completedDaySet) {
+                currentRun++
+                if (currentRun > longestStreak) longestStreak = currentRun
             }
+            previousDay = day
         }
 
         // Aktif seri: bugün tamamlanmamışsa dünden geriye doğru sayılır (bugün henüz devam ediyor olabilir).

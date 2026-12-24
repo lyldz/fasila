@@ -2,6 +2,7 @@ package com.lyldz.fasila.ui
 
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
@@ -23,6 +24,7 @@ import com.lyldz.fasila.core.SolarCalculator
 import com.lyldz.fasila.core.StatsCalculator
 import com.lyldz.fasila.core.TimeEngine
 import com.lyldz.fasila.core.TurkeyCities
+import com.lyldz.fasila.data.Backup
 import com.lyldz.fasila.data.EndFastOutcome
 import com.lyldz.fasila.data.FasilaDatabase
 import com.lyldz.fasila.data.FasilaRepository
@@ -36,6 +38,8 @@ import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.SettingsStore
 import com.lyldz.fasila.data.Updater
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -50,6 +54,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -522,14 +527,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun exportBackup() {
         viewModelScope.launch {
-            val json = repo.exportBackupJson()
+            val json = withContext(Dispatchers.IO) { repo.exportBackupJson() }
             _effects.send(FasilaUiEffect.ExportJsonReady(json))
         }
     }
 
-    fun importBackup(rawJson: String) {
+    fun writeBackup(uri: Uri, json: String) {
+        val app = getApplication<Application>()
         viewModelScope.launch {
-            val ok = repo.importBackupJson(rawJson)
+            val ok = withContext(Dispatchers.IO) { Backup.writeToUri(app, uri, json) }
+            val message = if (ok) R.string.msg_backup_exported else R.string.msg_backup_failed
+            _effects.send(FasilaUiEffect.ShowMessage(message))
+        }
+    }
+
+    fun importBackup(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val ok = try {
+                val raw = withContext(Dispatchers.IO) { Backup.readFromUri(app, uri) }
+                raw != null && repo.importBackupJson(raw)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("FasilaBackup", "Backup could not be restored", e)
+                false
+            }
             if (ok) {
                 notifySync()
                 _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_backup_imported))
@@ -561,7 +584,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             result.onSuccess { rel ->
                 if (rel != null) {
                     updateState.update { current ->
-                        if (current is UpdateUiState.Downloading) current else UpdateUiState.Available(rel)
+                        if (current == UpdateUiState.Idle) UpdateUiState.Available(rel) else current
                     }
                 }
             }
@@ -569,6 +592,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForUpdates(currentVersion: String) {
+        if (updateState.value is UpdateUiState.Downloading ||
+            updateState.value == UpdateUiState.Checking
+        ) return
         viewModelScope.launch {
             updateState.update { UpdateUiState.Checking }
             val result = Updater.checkLatest(currentVersion)
@@ -585,6 +611,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadAndInstall(release: ReleaseInfo) {
+        if (updateState.value is UpdateUiState.Downloading ||
+            updateState.value == UpdateUiState.Checking
+        ) return
         val app = getApplication<Application>()
         if (!Updater.canInstallPackages(app)) {
             viewModelScope.launch {

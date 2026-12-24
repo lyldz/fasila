@@ -1,6 +1,7 @@
 package com.lyldz.fasila
 
 import android.app.AlarmManager
+import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -32,7 +33,7 @@ import java.time.ZoneId
 
 /** Faz 4: süreç yeniden başlatma, gece yarısı, izin geçişleri, yeniden kurma testleri. */
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
 class Phase4RobolectricTest {
     private lateinit var context: Context
     private lateinit var db: FasilaDatabase
@@ -139,6 +140,9 @@ class Phase4RobolectricTest {
 
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         AlertScheduler.rescheduleAll(context, store.current(), active, now)
+        assertTrue(alarms().any { it.triggerAtTime == target })
+
+        AlertScheduler.rescheduleAll(context, store.current(), active, target - 1_000L)
         assertTrue(alarms().any { it.triggerAtTime == target })
     }
 

@@ -1,5 +1,6 @@
 package com.lyldz.fasila
 
+import android.app.Application
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -25,7 +26,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34])
+@Config(sdk = [34], application = Application::class)
 class CircadianSyncTest {
 
     private lateinit var context: Context
@@ -106,6 +107,11 @@ class CircadianSyncTest {
         repo.syncCircadianState(nightMs, zone)
 
         val nextDaySolar = SolarCalculator.calculate(date.plusDays(1), 39.9334, 32.8597, zone)
+        val fast = checkNotNull(repo.getActiveSession())
+        val minuteRoundedTarget = fast.startEpochMs + fast.targetMinutes * 60_000L
+        assertTrue(minuteRoundedTarget < nextDaySolar.sunriseEpochMs)
+        assertFalse(repo.syncCircadianState(minuteRoundedTarget, zone))
+        assertEquals(fast, repo.getActiveSession())
         val afterSunriseMs = nextDaySolar.sunriseEpochMs + 10 * 60_000L
         val transitioned = repo.syncCircadianState(afterSunriseMs, zone)
         assertTrue(transitioned)
@@ -116,6 +122,7 @@ class CircadianSyncTest {
         }
         assertNotNull(completedFast)
         assertTrue(completedFast!!.completedTarget)
+        assertEquals(nextDaySolar.sunriseEpochMs, completedFast.endEpochMs)
 
         val active = repo.getActiveSession()
         assertNotNull(active)
@@ -196,5 +203,46 @@ class CircadianSyncTest {
         assertEquals(startMs, restored.startEpochMs)
         assertNull(restored.endEpochMs)
         assertEquals(1, db.dao().getAllSessions().size)
+    }
+
+    @Test
+    fun repeatedStartAndEndDoNotReplaceTheCurrentSession() = runBlocking {
+        store.update { it.copy(protocolId = FastingProtocol.P16_8.id, autoEatingWindow = true) }
+        val start = 1_700_000_000_000L
+        val fast = repo.startFast(start, zoneId = zone)
+
+        assertEquals(fast, repo.startFast(start + 60_000L, zoneId = zone))
+        repo.endActiveFast(start + 3_600_000L, zoneId = zone)
+        val eating = repo.getActiveSession()
+        assertNotNull(eating)
+        assertNull(repo.endActiveFast(start + 3_660_000L, zoneId = zone))
+        assertEquals(eating, repo.getActiveSession())
+    }
+
+    @Test
+    fun staleUndoPreservesLaterFastAndEatingHistory() = runBlocking {
+        store.update { it.copy(protocolId = FastingProtocol.P16_8.id, autoEatingWindow = true) }
+        val start = 1_700_000_000_000L
+        repo.startFast(start, zoneId = zone)
+        val outcome = checkNotNull(repo.endActiveFastWithOutcome(start + 3_600_000L, zoneId = zone))
+        val nextFast = repo.startFast(start + 7_200_000L, zoneId = zone)
+
+        assertFalse(repo.undoLastFastEnd(outcome))
+        assertEquals(nextFast, repo.getActiveSession())
+        assertEquals(3, db.dao().getAllSessions().size)
+    }
+
+    @Test
+    fun restoreRollsBackHistoryIfSavingSettingsFails() = runBlocking {
+        val existing = repo.startFast(1_700_000_000_000L, zoneId = zone)
+        val failure = java.io.IOException("Settings write failed")
+
+        val result = runCatching {
+            db.dao().replaceAll(emptyList(), emptyList()) { throw failure }
+        }
+
+        assertTrue(result.exceptionOrNull() is java.io.IOException)
+        assertEquals(failure.message, result.exceptionOrNull()?.message)
+        assertEquals(existing, repo.getActiveSession())
     }
 }

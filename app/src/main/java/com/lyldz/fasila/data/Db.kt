@@ -82,6 +82,9 @@ interface FasilaDao {
     @Query("DELETE FROM rest_days WHERE epochDay = :epochDay")
     suspend fun deleteRestDay(epochDay: Long)
 
+    @Query("SELECT EXISTS(SELECT 1 FROM rest_days WHERE epochDay = :epochDay)")
+    suspend fun isRestDay(epochDay: Long): Boolean
+
     @Query("DELETE FROM fasting_sessions")
     suspend fun clearSessions()
 
@@ -89,7 +92,11 @@ interface FasilaDao {
     suspend fun clearRestDays()
 
     @Transaction
-    suspend fun replaceAll(sessions: List<SessionEntity>, restDays: List<RestDayEntity>) {
+    suspend fun replaceAll(
+        sessions: List<SessionEntity>,
+        restDays: List<RestDayEntity>,
+        saveSettings: suspend () -> Unit
+    ) {
         clearSessions()
         clearRestDays()
         for (session in sessions) {
@@ -98,6 +105,19 @@ interface FasilaDao {
         for (restDay in restDays) {
             upsertRestDay(restDay)
         }
+        saveSettings()
+    }
+
+    @Transaction
+    suspend fun transitionSession(finished: SessionEntity?, next: SessionEntity?): Long? {
+        if (finished != null) upsertSession(finished)
+        return next?.let { upsertSession(it) }
+    }
+
+    @Transaction
+    suspend fun restoreFast(unfinished: SessionEntity, autoEatingId: Long?) {
+        if (autoEatingId != null) deleteSession(autoEatingId)
+        upsertSession(unfinished)
     }
 }
 

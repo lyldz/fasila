@@ -158,6 +158,18 @@ class SettingsAndBackupTest {
         assertNull(Backup.importJson(""))
         assertNull(Backup.importJson("{not json"))
         assertNull(Backup.importJson("""{"app":"ab","schemaVersion":1}"""))
-        assertTrue(Backup.importJson("""{"app":"fasila","schemaVersion":1,"settings":{}}""") != null)
+        assertNull(Backup.importJson("{}"))
+        assertNull(Backup.importJson("""{"app":"fasila","schemaVersion":1,"settings":{}}"""))
+        assertNull(Backup.importJson("""{"app":"fasila","schemaVersion":2,"settings":{},"sessions":[],"restDays":[]}"""))
+        assertNotNull(Backup.importJson("""{"app":"fasila","schemaVersion":1,"settings":{},"sessions":[],"restDays":[]}"""))
+    }
+
+    @Test
+    fun backupRejectsInvalidEndInsteadOfRestoringItAsActive() {
+        val backup = """
+            {"app":"fasila","schemaVersion":1,"settings":{},"restDays":[],
+             "sessions":[{"startEpochMs":1700000000000,"endEpochMs":1699999999999}]}
+        """.trimIndent()
+        assertNull(Backup.importJson(backup))
     }
 }

@@ -29,6 +29,7 @@ import com.lyldz.fasila.core.SolarCalculator
 import com.lyldz.fasila.data.AlertSoundMode
 import com.lyldz.fasila.data.FasilaSettings
 import com.lyldz.fasila.data.SessionEntity
+import com.lyldz.fasila.data.targetEpochMs
 import com.lyldz.fasila.ui.Format
 import com.lyldz.fasila.ui.HomeIntents
 import java.time.ZoneId
@@ -166,7 +167,7 @@ object Notifier {
         val zone = ZoneId.systemDefault()
         val proto = FastingProtocol.fromId(active.protocolId)
         val isFasting = active.phaseType == SessionKind.FASTING.name
-        val targetMs = active.startEpochMs + active.targetMinutes * 60_000L
+        val targetMs = active.targetEpochMs(settings, zone)
         val elapsedMs = (nowMs - active.startEpochMs).coerceAtLeast(0L)
         val remainingMs = (targetMs - nowMs).coerceAtLeast(0L)
         val overtimeMs = (nowMs - targetMs).coerceAtLeast(0L)
@@ -313,7 +314,7 @@ object Notifier {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
 
         if (proto.isCircadian) {
             if (isFasting) {
@@ -448,7 +449,7 @@ object Notifier {
             .setContentIntent(fullScreenPi)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
 
         if (fullScreenEnabled || isTest) {

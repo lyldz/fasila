@@ -7,7 +7,7 @@
 [![CI](https://github.com/lyldz/fasila/actions/workflows/ci.yml/badge.svg)](https://github.com/lyldz/fasila/actions/workflows/ci.yml)
 [![Sürüm](https://img.shields.io/github/v/release/lyldz/fasila?label=s%C3%BCr%C3%BCm)](https://github.com/lyldz/fasila/releases)
 ![Platform](https://img.shields.io/badge/platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white)
-![Kotlin](https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?logo=kotlin&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.1.21-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4?logo=jetpackcompose&logoColor=white)
 
 </div>
@@ -20,7 +20,7 @@
 
 - **Kimin için?** Klasik protokollerle (16:8, OMAD vb.) ya da gün batımı–gün doğumu ritmine dayalı **sirkadiyen** orucla ilgilenen, verisini cihazında tutmak isteyen kullanıcılar.
 - **Hangi sorunu çözer?** Zaman geçişlerini kaçırmadan (tam ekran uyarı, canlı bildirim, widget, Hızlı Ayarlar kutucuğu) oruç süresini, metabolik evreleri ve düzenliliği tek yerden izlemenizi sağlar.
-- **Mahremiyet:** Google Play Services ve üçüncü taraf analitik bağımlılığı yoktur; kayıtlar cihazdaki Room veritabanında tutulur.
+- **Mahremiyet:** Oruç geçmişi cihazdaki Room veritabanında, ayarlar ve konum DataStore'da saklanır. Bu veriler Android'in otomatik yedeği ve cihaz aktarımı dışında tutulur. Yeni cihaza taşımak için Ayarlar'dan JSON yedeği alın.
 
 ### Ekran Görüntüleri
 
@@ -66,9 +66,9 @@
 - Cihaz yeniden başlatma, saat/saat dilimi değişimi ve uygulama güncellemesi sonrası alarmların yeniden kurulması.
 
 ### Veri, Görünüm ve Güncelleme
-- Yerel JSON yedekleme ve geri yükleme.
+- Yerel JSON yedekleme ve geri yükleme. JSON dosyası konum, geçmiş ve notları okunabilir biçimde içerebilir. Geri yükleme onaylandığında mevcut geçmiş, mola günleri ve ayarlar yedekteki verilerle değiştirilir.
 - Sistem / Koyu / Açık tema seçeneği, ilk açılış kurulum ekranı.
-- GitHub Releases üzerinden uygulama içi güncelleme: yeni sürüm denetimi, APK indirme ve SHA-256 doğrulaması. Otomatik denetim ayarlardan kapatılabilir.
+- GitHub Releases üzerinden uygulama içi güncelleme. APK ile eşleşen SHA-256 dosyası zorunludur. Uygulama paket adını ve sürüm kodunu denetler, Android kurulum sırasında imzayı doğrular. Otomatik denetim ayarlardan kapatılabilir.
 
 ---
 
@@ -76,11 +76,11 @@
 
 | Katman | Teknoloji |
 |---|---|
-| Dil / Arayüz | Kotlin 2.0.21 · Jetpack Compose (BOM 2024.06.00) · Material 3 |
+| Dil / Arayüz | Kotlin 2.1.21 · Jetpack Compose (BOM 2025.06.01) · Material 3 |
 | Veri | Room 2.8.5 (KSP) · Jetpack DataStore Preferences 1.1.1 |
-| Sistem | `AlarmManager` · `FullScreenIntent` · Jetpack Glance AppWidget 1.1.0 · `TileService` |
-| Derleme | Android Gradle Plugin 8.7.3 · Gradle 8.14.3 (wrapper) · JDK 17 |
-| Test | JUnit 4 · Robolectric 4.13 · Compose UI Test |
+| Sistem | `AlarmManager` · `FullScreenIntent` · Jetpack Glance AppWidget 1.1.1 · `TileService` |
+| Derleme | Android Gradle Plugin 8.11.1 · Gradle 8.14.3 (wrapper) · JDK 17 |
+| Test | JUnit 4 · Robolectric 4.15.1 · Compose UI Test |
 | CI/CD | GitHub Actions (CI ve etiketle tetiklenen Release) |
 
 ```mermaid
@@ -125,7 +125,7 @@ fasila/
 | Gereksinim | Sürüm |
 |---|---|
 | JDK | 17 |
-| Android SDK | `compileSdk` / `targetSdk` 34 |
+| Android SDK | `compileSdk` / `targetSdk` 36 |
 | Çalışma ortamı | Android 8.0 (API 26) ve üzeri |
 | Gradle | Wrapper ile gelir (8.14.3), ayrıca kurmanız gerekmez |
 
@@ -157,7 +157,7 @@ FASILA_SMOKE=1 ./gradlew testDebugUnitTest
 
 ### Release derlemesi için ortam değişkenleri
 
-İmzalı release APK yalnızca aşağıdaki değişkenler tanımlıysa üretilir; tanımlı değilse imzasız çıktı oluşur. Değerleri depoya yazmayın.
+Yerel `assembleRelease` komutu anahtar verilmeden imzasız APK üretebilir. GitHub'da etiketle çalışan Release iş akışı imzalı APK ister ve yayın öncesinde imzayı doğrular. Değerleri depoya yazmayın.
 
 | Değişken | Zorunlu mu? | Açıklama | Örnek Değer |
 |---|---|---|---|

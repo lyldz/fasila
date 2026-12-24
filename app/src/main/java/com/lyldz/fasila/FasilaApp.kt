@@ -15,8 +15,11 @@ import com.lyldz.fasila.tile.FasilaTileService
 import com.lyldz.fasila.widget.FasilaWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class FasilaApp : Application() {
 
@@ -33,10 +36,24 @@ class FasilaApp : Application() {
         private var lastAutoLocationMs: Long = 0L
 
         private const val AUTO_LOCATION_MIN_INTERVAL_MS = 3L * 60L * 60L * 1000L
+        private val surfaceSyncMutex = Mutex()
 
         fun syncSystemSurfaces(context: Context) {
             val appCtx = context.applicationContext
             appScope.launch {
+                try {
+                    syncSystemSurfacesNow(appCtx)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.e("FasilaApp", "System surfaces could not be refreshed", e)
+                }
+            }
+        }
+
+        suspend fun syncSystemSurfacesNow(context: Context) {
+            val appCtx = context.applicationContext
+            surfaceSyncMutex.withLock {
                 val settingsStore = SettingsStore(appCtx)
                 val dao = FasilaDatabase.get(appCtx).dao()
                 val repo = FasilaRepository(dao, settingsStore)
