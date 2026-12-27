@@ -14,13 +14,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -50,6 +57,8 @@ import com.lyldz.fasila.data.FasilaSettings
 import com.lyldz.fasila.data.ReleaseInfo
 import com.lyldz.fasila.data.ThemeMode
 import com.lyldz.fasila.notify.Notifier
+import com.lyldz.fasila.ui.feature.AutoBackupSettings
+import com.lyldz.fasila.ui.feature.ReminderSettings
 import com.lyldz.fasila.ui.theme.LocalFasilaColors
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -119,6 +128,7 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = modifier
+            .screenEnter()
             .fillMaxSize()
             .padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -171,7 +181,11 @@ fun SettingsScreen(
                             color = colors.copper
                         )
                     }
-                    Text("›", style = MaterialTheme.typography.titleLarge, color = colors.mutedText)
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.mutedText
+                    )
                 }
 
                 HorizontalDivider(color = colors.track)
@@ -182,7 +196,7 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text(stringResource(R.string.pref_use_gps), color = colors.indigo)
+                    Text(stringResource(R.string.pref_use_gps), color = colors.copper)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -274,7 +288,7 @@ fun SettingsScreen(
                     ) {
                         Text(
                             text = stringResource(R.string.pref_system_sound),
-                            color = colors.indigo,
+                            color = colors.copper,
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -310,6 +324,12 @@ fun SettingsScreen(
                     checked = s.preferExactAlarm,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(preferExactAlarm = v) } }
                 )
+                HorizontalDivider(color = colors.track)
+                ReminderSettings(
+                    settings = state.settings,
+                    onUpdateSettings = onUpdateSettings,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
 
                 HorizontalDivider(color = colors.track)
                 Spacer(Modifier.height(8.dp))
@@ -342,12 +362,12 @@ fun SettingsScreen(
                     Text(
                         text = stringResource(R.string.pref_advanced_alert),
                         style = MaterialTheme.typography.labelLarge,
-                        color = colors.indigo
+                        color = colors.copper
                     )
-                    Text(
-                        text = if (showAdvancedAlert) "▾" else "▸",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.mutedText
+                    Icon(
+                        if (showAdvancedAlert) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = colors.mutedText
                     )
                 }
                 if (showAdvancedAlert) {
@@ -399,11 +419,17 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = colors.indigo,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "✓ ${stringResource(R.string.perm_all_ready)}",
+                            text = stringResource(R.string.perm_all_ready),
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.indigo
                         )
@@ -521,6 +547,13 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                HorizontalDivider(color = colors.track)
+                AutoBackupSettings(
+                    settings = state.settings,
+                    onUpdateSettings = onUpdateSettings,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
+                Spacer(Modifier.height(8.dp))
                 TextButton(
                     onClick = { showResetConfirm = true },
                     modifier = Modifier.align(Alignment.End)
@@ -574,7 +607,11 @@ fun SettingsScreen(
                             onClick = onCheckUpdates,
                             shape = RoundedCornerShape(14.dp)
                         ) {
-                            Text(stringResource(R.string.pref_check_update))
+                            Text(
+                                stringResource(
+                                    if (u is UpdateUiState.Error) R.string.action_retry else R.string.pref_check_update
+                                )
+                            )
                         }
                     }
                     UpdateUiState.Checking -> {
@@ -624,26 +661,17 @@ fun SettingsScreen(
                         )
                         if (u.release.notes.isNotBlank()) {
                             Spacer(Modifier.height(6.dp))
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = colors.background,
-                                border = BorderStroke(1.dp, colors.cardBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Text(
-                                        text = stringResource(R.string.update_notes_title),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.indigo
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = u.release.notes,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.mutedText
-                                    )
-                                }
-                            }
+                            Text(
+                                text = stringResource(R.string.update_notes_title),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.text
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = u.release.notes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.mutedText
+                            )
                         }
                         Spacer(Modifier.height(8.dp))
                         Button(
@@ -658,7 +686,7 @@ fun SettingsScreen(
                             TextButton(onClick = onOpenInstallPermission) {
                                 Text(
                                     text = "${stringResource(R.string.perm_install_title)} (${stringResource(R.string.perm_grant_short)})",
-                                    color = colors.indigo,
+                                    color = colors.copper,
                                     style = MaterialTheme.typography.labelMedium
                                 )
                             }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Settings
@@ -41,7 +43,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,17 +51,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -73,6 +73,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lyldz.fasila.R
 import com.lyldz.fasila.core.BurnIn
 import com.lyldz.fasila.core.FastingMood
@@ -93,7 +94,7 @@ private val trLocale = Locale("tr", "TR")
 
 /**
  * Yeni OLED sirkadiyen ana ekran (4 katman):
- * 1) atmosfer zemini, 2) dış güneş yayı + iç geri sayım halkası (CircadianDial),
+ * 1) düz zemin, 2) dış güneş yayı + iç geri sayım halkası (CircadianDial),
  * 3) ortadaki metin ve bilgi satırları, 4) üst şerit, eylemler ve çekmece tutamacı.
  */
 @Composable
@@ -135,18 +136,7 @@ fun HomeScreen(
     val minuteKey = state.nowEpochMs / 60_000L
     val shift = remember(minuteKey) { BurnIn.offsetDp(state.nowEpochMs) }
 
-    Box(modifier = modifier.fillMaxSize().background(tk.bg)) {
-        // Katman 1: atmosfer zemini (statik, tek çizim)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.radialGradient(
-                    colors = listOf(tk.ember.copy(alpha = if (tk.isDark) 0.10f else 0.07f), Color.Transparent),
-                    center = Offset(size.width / 2f, size.height * 0.36f),
-                    radius = size.width * 0.9f
-                )
-            )
-        }
-
+    Box(modifier = modifier.screenEnter(reducedMotion).fillMaxSize().background(tk.bg)) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val dialSize = min((maxWidth - 40.dp).value, (maxHeight - 300.dp).value)
                 .coerceIn(200f, 340f).dp
@@ -216,7 +206,6 @@ fun HomeScreen(
 
                 CircadianDial(
                     model = model,
-                    reducedMotion = reducedMotion,
                     modifier = Modifier
                         .size(dialSize)
                         .semantics {
@@ -413,26 +402,32 @@ private fun InfoChips(
     onPhaseDetail: () -> Unit
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Chip(tk, stringResource(R.string.home_protocol_chip, protocolTitle), onProtocol)
+        Chip(tk, protocolTitle, onProtocol)
         if (showPhaseDetail) {
-            Chip(tk, stringResource(R.string.home_phase_detail_chip), onPhaseDetail)
+            Chip(tk, stringResource(R.string.home_phase_detail_chip_ui), onPhaseDetail)
         }
     }
 }
 
 @Composable
 private fun Chip(tk: CircadianTokens, text: String, onClick: () -> Unit) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelLarge,
-        color = tk.amber,
+    Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
             .border(1.dp, tk.outline, RoundedCornerShape(20.dp))
             .clickable(role = Role.Button, onClick = onClick)
             .minimumInteractiveComponentSize()
-            .padding(horizontal = 14.dp, vertical = 6.dp)
-    )
+            .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(text = text, style = MaterialTheme.typography.labelLarge, color = tk.amber)
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = tk.amber,
+            modifier = Modifier.size(18.dp)
+        )
+    }
 }
 
 @Composable
@@ -571,16 +566,18 @@ private fun Actions(
     )
     val primaryIsRest = isCircadian && snap.kind != SessionKind.FASTING
 
+    val pressSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val primaryColors = ButtonDefaults.buttonColors(containerColor = tk.ember, contentColor = tk.onAccent)
-        val primaryMod = Modifier.weight(1f).heightIn(min = 54.dp)
+        val primaryMod = Modifier.weight(1f).heightIn(min = 54.dp).pressScale(pressSource)
         when {
             snap.kind == SessionKind.FASTING -> Button(
-                onClick = onFinish, shape = RoundedCornerShape(27.dp), colors = primaryColors, modifier = primaryMod
+                onClick = onFinish, shape = RoundedCornerShape(27.dp), colors = primaryColors, modifier = primaryMod,
+                interactionSource = pressSource
             ) {
                 Text(
                     stringResource(if (isCircadian) R.string.action_end_fast_early else R.string.action_end_fast),
@@ -588,7 +585,8 @@ private fun Actions(
                 )
             }
             !isCircadian -> Button(
-                onClick = onStartFast, shape = RoundedCornerShape(27.dp), colors = primaryColors, modifier = primaryMod
+                onClick = onStartFast, shape = RoundedCornerShape(27.dp), colors = primaryColors, modifier = primaryMod,
+                interactionSource = pressSource
             ) {
                 Text(
                     stringResource(if (snap.kind == SessionKind.EATING) R.string.action_start_fast_early else R.string.action_start_fast),
@@ -596,7 +594,8 @@ private fun Actions(
                 )
             }
             else -> OutlinedButton(
-                onClick = onToggleTodayRest, shape = RoundedCornerShape(27.dp), modifier = primaryMod
+                onClick = onToggleTodayRest, shape = RoundedCornerShape(27.dp), modifier = primaryMod,
+                interactionSource = pressSource
             ) {
                 Text(restLabel, color = tk.amber, style = MaterialTheme.typography.titleMedium)
             }

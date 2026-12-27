@@ -6,7 +6,7 @@ plugins {
 }
 
 // SemVer tek yerde: versionCode = MAJOR*10000 + MINOR*100 + PATCH
-val appVersion = "0.4.1"
+val appVersion = "0.5.0"
 val (major, minor, patch) = appVersion.split(".").map { it.toInt() }
 
 android {
@@ -53,8 +53,14 @@ android {
         jvmTarget = "17"
     }
 
+    androidResources {
+        // Arayüz yalnız Türkçe; kütüphanelerin diğer dil kaynakları APK'ya girmesin.
+        localeFilters += "tr"
+    }
+
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     lint {
@@ -65,6 +71,10 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 tasks.withType<Test>().configureEach {

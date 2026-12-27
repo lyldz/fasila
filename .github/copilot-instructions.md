@@ -4,7 +4,7 @@ Bu repodaki tüm issue çözümleri ve Pull Request (PR) değişiklikleri aşağ
 
 ## 1. Proje Özeti ve Mimari (Repoya Özel)
 - **Proje Amacı:** Çevrimdışı, reklamsız ve aboneliksiz; klasik protokoller ve sirkadiyen (gün batımı–gün doğumu) ritim için metabolik evre, geçmiş, bildirim ve widget destekli Android aralıklı oruç uygulaması.
-- **Teknoloji Yığını:** Kotlin 2.0.21 + Jetpack Compose (BOM 2024.06.00, Material 3) + Room 2.8.5 (KSP) + Jetpack DataStore Preferences 1.1.1 + Jetpack Glance 1.1.0 + `AlarmManager`/`FullScreenIntent`/`TileService` + Gradle 8.14.3 / AGP 8.7.3 (JUnit 4, Robolectric 4.13, Compose UI Test).
+- **Teknoloji Yığını:** Kotlin 2.1.21 + Jetpack Compose (BOM 2025.06.01, Material 3) + Room 2.8.5 (KSP) + Jetpack DataStore Preferences 1.1.1 + Jetpack Glance 1.1.1 + `AlarmManager`/`FullScreenIntent`/`TileService` + Gradle 8.14.3 / AGP 8.11.1 (JUnit 4, Robolectric 4.15.1, Compose UI Test).
 - **Mimari Desen:** Tek `app` modüllü MVVM + Repository mimarisi (`MainViewModel` + `FasilaRepository` + Room/DataStore + saf Kotlin `core/` hesap motorları + `notify/`, `widget/`, `tile/` sistem entegrasyonları).
 - **Kritik Dizinler:**
   - `app/src/main/java/com/lyldz/fasila/` — Ana kaynak kodlar (`core/`, `data/`, `notify/`, `tile/`, `ui/`, `widget/`)

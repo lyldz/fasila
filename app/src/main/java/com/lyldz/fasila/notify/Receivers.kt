@@ -11,6 +11,7 @@ import com.lyldz.fasila.data.FasilaDatabase
 import com.lyldz.fasila.data.FasilaRepository
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.SettingsStore
+import com.lyldz.fasila.data.targetEpochMs
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -73,6 +74,25 @@ class AlarmReceiver : BroadcastReceiver() {
                             if (phase.index == phaseIndex) {
                                 Notifier.showPhaseNotification(appCtx, phase)
                             }
+                        }
+                        FasilaApp.syncSystemSurfacesNow(appCtx)
+                    }
+                    AlertScheduler.ACTION_EAT_REMINDER -> {
+                        val nowMs = System.currentTimeMillis()
+                        if (settings.protocol.isCircadian) {
+                            repo.syncCircadianState(nowMs)
+                        }
+                        val currentSettings = settingsStore.current()
+                        val active = dao.getActiveSession()
+                        val targetMs = intent.getLongExtra(AlertScheduler.EXTRA_EAT_REMINDER_TARGET_MS, 0L)
+                        val zone = ZoneId.systemDefault()
+                        if (currentSettings.eatEndReminderEnabled &&
+                            active != null &&
+                            active.phaseType == SessionKind.EATING.name &&
+                            targetMs > nowMs &&
+                            active.targetEpochMs(currentSettings, zone) == targetMs
+                        ) {
+                            Notifier.showEatEndReminder(appCtx, currentSettings)
                         }
                         FasilaApp.syncSystemSurfacesNow(appCtx)
                     }

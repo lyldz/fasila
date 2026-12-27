@@ -124,7 +124,7 @@ interface FasilaDao {
 @Database(
     entities = [SessionEntity::class, RestDayEntity::class],
     version = 1,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class FasilaDatabase : RoomDatabase() {
     abstract fun dao(): FasilaDao

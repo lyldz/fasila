@@ -2,6 +2,7 @@
 <resources>
     <style name="Theme.Fasila" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/alert_bg</item>
+        <item name="android:colorAccent">@color/notif_copper</item>
     </style>
 
     <style name="Theme.Fasila.Alert" parent="android:Theme.Material.NoActionBar">

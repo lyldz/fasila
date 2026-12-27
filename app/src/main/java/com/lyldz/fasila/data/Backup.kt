@@ -192,6 +192,10 @@ object Backup {
         put("showMoodAndNote", s.showMoodAndNote)
         put("autoUpdateCheck", s.autoUpdateCheck)
         put("circadianSkippedUntilMs", s.circadianSkippedUntilMs)
+        put("eatEndReminderEnabled", s.eatEndReminderEnabled)
+        put("eatEndReminderMinutes", s.eatEndReminderMinutes)
+        put("autoBackupEnabled", s.autoBackupEnabled)
+        put("autoBackupTreeUri", s.autoBackupTreeUri)
         put("onboarded", s.onboarded)
     }
 
@@ -223,6 +227,10 @@ object Backup {
             showMoodAndNote = obj.optBoolean("showMoodAndNote", d.showMoodAndNote),
             autoUpdateCheck = obj.optBoolean("autoUpdateCheck", d.autoUpdateCheck),
             circadianSkippedUntilMs = obj.optLong("circadianSkippedUntilMs", d.circadianSkippedUntilMs),
+            eatEndReminderEnabled = obj.optBoolean("eatEndReminderEnabled", d.eatEndReminderEnabled),
+            eatEndReminderMinutes = obj.optInt("eatEndReminderMinutes", d.eatEndReminderMinutes),
+            autoBackupEnabled = obj.optBoolean("autoBackupEnabled", d.autoBackupEnabled),
+            autoBackupTreeUri = obj.optString("autoBackupTreeUri", d.autoBackupTreeUri),
             onboarded = obj.optBoolean("onboarded", true)
         )
     }

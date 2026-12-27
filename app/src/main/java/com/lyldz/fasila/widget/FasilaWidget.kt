@@ -47,14 +47,14 @@ import com.lyldz.fasila.data.SettingsStore
 import com.lyldz.fasila.ui.Format
 import java.time.ZoneId
 
-private val WG_BG = ColorProvider(day = Color(0xFFF6F7FB), night = Color(0xFF0B0E1A))
-private val WG_TEXT = ColorProvider(day = Color(0xFF111827), night = Color(0xFFF1F5F9))
-private val WG_MUTED = ColorProvider(day = Color(0xFF64748B), night = Color(0xFF94A3B8))
-private val WG_COPPER = ColorProvider(day = Color(0xFFC2573C), night = Color(0xFFE07A5F))
-private val WG_INDIGO = ColorProvider(day = Color(0xFF4F46E5), night = Color(0xFF818CF8))
-private val WG_INDIGO_SOFT = ColorProvider(day = Color(0xFFEEF0FA), night = Color(0xFF1C2340))
-private val WG_TRACK = ColorProvider(day = Color(0xFFE2E6F0), night = Color(0xFF222945))
-private val WG_ON_ACCENT = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF0B0E1A))
+private val WG_BG = ColorProvider(day = Color(0xFFFBF4EE), night = Color(0xFF090504))
+private val WG_TEXT = ColorProvider(day = Color(0xFF2B1810), night = Color(0xFFF4E9E1))
+private val WG_MUTED = ColorProvider(day = Color(0xFF6B5446), night = Color(0xFFB7A296))
+private val WG_COPPER = ColorProvider(day = Color(0xFFA9441F), night = Color(0xFFE8845A))
+private val WG_EAT = ColorProvider(day = Color(0xFF3F6B4F), night = Color(0xFF9DBFA4))
+private val WG_EAT_SOFT = ColorProvider(day = Color(0xFFE6EFE8), night = Color(0xFF17231A))
+private val WG_TRACK = ColorProvider(day = Color(0xFFE9DBD0), night = Color(0xFF3A2A22))
+private val WG_ON_ACCENT = ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF1A0C06))
 
 class FasilaWidget : GlanceAppWidget() {
 
@@ -191,7 +191,7 @@ private fun FasilaWidgetContent(
         null -> if (isCircadian) (nextSolarLabel ?: protocolTitle) else protocolTitle
     }
 
-    val barColor = if (snap.kind == SessionKind.EATING) WG_INDIGO else WG_COPPER
+    val barColor = if (snap.kind == SessionKind.EATING) WG_EAT else WG_COPPER
 
     Column(
         modifier = GlanceModifier
@@ -242,12 +242,12 @@ private fun FasilaWidgetContent(
                 text = nextSolarLabel ?: protocolTitle,
                 modifier = GlanceModifier
                     .fillMaxWidth()
-                    .background(WG_INDIGO_SOFT)
+                    .background(WG_EAT_SOFT)
                     .cornerRadius(16.dp)
                     .padding(vertical = 8.dp)
                     .clickable(openAction),
                 style = TextStyle(
-                    color = WG_INDIGO,
+                    color = WG_EAT,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center

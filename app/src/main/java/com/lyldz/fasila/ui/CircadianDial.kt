@@ -1,40 +1,25 @@
 package com.lyldz.fasila.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.lyldz.fasila.core.SessionKind
 import com.lyldz.fasila.ui.theme.CircadianTokens
 import com.lyldz.fasila.ui.theme.LocalCircadian
-import com.lyldz.fasila.ui.theme.Oklab
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -52,8 +37,6 @@ data class DialModel(
     val kind: SessionKind?
 )
 
-private const val SUN_GLOW_DP = 72
-
 private fun DialModel.sunAngleDeg(): Float =
     (if (sunIsDay) 180f else 0f) + 180f * sunFraction.coerceIn(0f, 1f)
 
@@ -61,7 +44,6 @@ private fun DialModel.sunAngleDeg(): Float =
 @Composable
 fun CircadianDial(
     model: DialModel,
-    reducedMotion: Boolean,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -73,51 +55,7 @@ fun CircadianDial(
 
         Canvas(modifier = Modifier.fillMaxSize()) { drawDial(model, tk, outerR) }
 
-        // Güneş parıltısı: küçük, ayrı katman; yalnızca bu alan nabız atar (pil dostu).
-        val rad = Math.toRadians(model.sunAngleDeg().toDouble())
-        val sx = sizePx / 2f + (cos(rad) * outerR).toFloat()
-        val sy = sizePx / 2f + (sin(rad) * outerR).toFloat()
-        val glowPx = with(density) { SUN_GLOW_DP.dp.toPx() }
-        SunGlow(
-            color = if (model.sunIsDay) tk.sun else tk.textMuted,
-            reducedMotion = reducedMotion,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .offset { IntOffset((sx - glowPx / 2f).roundToInt(), (sy - glowPx / 2f).roundToInt()) }
-                .size(SUN_GLOW_DP.dp)
-        )
-
         content()
-    }
-}
-
-@Composable
-private fun SunGlow(color: Color, reducedMotion: Boolean, modifier: Modifier) {
-    val alpha = if (reducedMotion) {
-        0.5f
-    } else {
-        val transition = rememberInfiniteTransition(label = "sun-glow")
-        val a by transition.animateFloat(
-            initialValue = 0.30f,
-            targetValue = 0.70f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "sun-glow-alpha"
-        )
-        a
-    }
-    Canvas(modifier = modifier) {
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(color.copy(alpha = alpha), Color.Transparent),
-                center = center,
-                radius = size.minDimension / 2f
-            ),
-            radius = size.minDimension / 2f,
-            center = center
-        )
     }
 }
 
@@ -144,20 +82,9 @@ private fun DrawScope.drawDial(model: DialModel, tk: CircadianTokens, outerR: Fl
         topLeft = outTopLeft, size = outSize,
         style = Stroke(width = outStroke, cap = StrokeCap.Round)
     )
-    // Gündüz yayı (üst): Oklab geçişli
-    val left = Oklab.lerp(tk.ember, tk.amber, 0.45f)
-    val mid = Oklab.lerp(tk.amber, tk.sun, 0.5f)
-    val right = Oklab.lerp(tk.ember, tk.amber, 0.1f)
+    // Gündüz yayı (üst)
     drawArc(
-        brush = Brush.sweepGradient(
-            0.0f to left,
-            0.5f to left,
-            0.625f to Oklab.lerp(left, mid, 0.6f),
-            0.75f to mid,
-            0.875f to Oklab.lerp(mid, right, 0.6f),
-            1.0f to right,
-            center = c
-        ),
+        color = tk.amber,
         startAngle = 180f, sweepAngle = 180f, useCenter = false,
         topLeft = outTopLeft, size = outSize,
         style = Stroke(width = outStroke, cap = StrokeCap.Round)
@@ -178,45 +105,16 @@ private fun DrawScope.drawDial(model: DialModel, tk: CircadianTokens, outerR: Fl
     )
     val p = model.progress.coerceIn(0f, 1f)
     if (model.kind != null && p > 0.002f) {
-        val sweep = p * 360f
-        val base = if (model.kind == SessionKind.EATING) tk.eat else tk.ember
-        val head = if (model.kind == SessionKind.EATING) tk.eat else Oklab.lerp(tk.ember, tk.amber, p)
-        val tail = Oklab.lerp(base, tk.bg, 0.65f)
-        val arcFrac = (sweep / 360f).coerceIn(0.03f, 1f)
-        val steps = 5
-        val stops = Array(steps + 2) { i ->
-            when {
-                i <= steps -> (arcFrac * i / steps) to Oklab.lerp(tail, head, i / steps.toFloat())
-                else -> 1.0f to head
-            }
-        }
-        if (p > 0.08f) {
-            withTransform({ rotate(degrees = -90f, pivot = c) }) {
-                drawArc(
-                    color = head.copy(alpha = 0.10f + 0.12f * p),
-                    startAngle = 0f, sweepAngle = sweep, useCenter = false,
-                    topLeft = inTopLeft, size = inSize,
-                    style = Stroke(width = inStroke * 1.6f, cap = StrokeCap.Round)
-                )
-            }
-        }
-        withTransform({ rotate(degrees = -90f, pivot = c) }) {
-            drawArc(
-                brush = Brush.sweepGradient(*stops, center = c),
-                startAngle = 0f, sweepAngle = sweep, useCenter = false,
-                topLeft = inTopLeft, size = inSize,
-                style = Stroke(width = inStroke, cap = StrokeCap.Round)
-            )
-        }
-        val tipRad = Math.toRadians((-90f + sweep).toDouble())
-        drawCircle(
-            color = tk.text.copy(alpha = 0.85f),
-            radius = inStroke * 0.34f,
-            center = Offset(c.x + (cos(tipRad) * innerR).toFloat(), c.y + (sin(tipRad) * innerR).toFloat())
+        // Düz tek renk: oruçta Kor, yeme penceresinde sakin yeşil.
+        drawArc(
+            color = if (model.kind == SessionKind.EATING) tk.eat else tk.ember,
+            startAngle = -90f, sweepAngle = p * 360f, useCenter = false,
+            topLeft = inTopLeft, size = inSize,
+            style = Stroke(width = inStroke, cap = StrokeCap.Round)
         )
     }
 
-    // --- Güneş noktası (parıltı ayrı katmanda) ---
+    // --- Güneş noktası ---
     val rad = Math.toRadians(model.sunAngleDeg().toDouble())
     val sun = Offset(c.x + (cos(rad) * outerR).toFloat(), c.y + (sin(rad) * outerR).toFloat())
     val dot = if (model.sunIsDay) tk.sun else tk.textMuted
