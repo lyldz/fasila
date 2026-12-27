@@ -6,9 +6,6 @@
     <string name="widget_desc">Canlı oruç ve yeme penceresi sayacı</string>
 
     <!-- Gezinme -->
-    <string name="nav_timer">Sayaç</string>
-    <string name="nav_history">Geçmiş</string>
-    <string name="nav_settings">Ayarlar</string>
 
     <!-- Ana Ekran Durumları -->
     <string name="status_fasting">ORUÇ SÜRÜYOR</string>
@@ -23,7 +20,6 @@
     <string name="action_end_fast">Orucu Bitir</string>
     <string name="action_start_fast_early">Oruca Erken Başla</string>
     <string name="action_stop_eating">Pencereyi Kapat</string>
-    <string name="action_edit_start">Başlangıç saatini düzelt</string>
     <string name="action_extend_dynamic">+%1$d dk Uzat</string>
     <string name="action_delay_dynamic">+%1$d dk Ertele</string>
     <string name="action_mark_rest_today">Bugünü Mola Günü Yap</string>
@@ -35,16 +31,8 @@
     <string name="action_select_city">Şehir Seç</string>
     <string name="action_find_gps">GPS ile Konum Bul</string>
 
-    <string name="circadian_footer_single">%1$s · Gün Doğumu %2$s · Gün Batımı %3$s</string>
-    <string name="circadian_skipped_hint">Gece orucu erken tamamlandı · Yeni döngü gün batımında</string>
 
-    <string name="label_start">Başlangıç: %1$s</string>
-    <string name="label_target">Hedef: %1$s</string>
-    <string name="label_remaining">Kalan: %1$s</string>
     <string name="label_overtime">Hedef üstü: +%1$s</string>
-    <string name="label_idle_hint_std">Seçili protokol: %1$s (%2$d saat oruç)</string>
-    <string name="label_idle_hint_circadian">%1$s · Gün Batımı %2$s → Gün Doğumu %3$s</string>
-    <string name="label_rest_day_hint">Bugün dinlenme günü olarak işaretli; seriniz korunur.</string>
 
     <!-- Protokoller -->
     <string name="protocol_sheet_title">Oruç Protokolü Seç</string>
@@ -73,15 +61,10 @@
     <string name="finish_duration_summary">Süre: %1$s</string>
     <string name="finish_mood_label">Nasıl hissettiniz? (İsteğe bağlı)</string>
     <string name="finish_note_hint">Kısa not (isteğe bağlı)</string>
-    <string name="mood_calm">Dingin</string>
-    <string name="mood_energetic">Enerjik</string>
-    <string name="mood_normal">Normal</string>
-    <string name="mood_tough">Zorlandım</string>
 
     <!-- Metabolik Evreler -->
     <string name="phase_sheet_title">Metabolik Evreler</string>
     <string name="phase_sheet_disclaimer">Bilgilendirme amaçlı genel fizyolojik zaman aralıklarıdır; tıbbi tavsiye değildir.</string>
-    <string name="phase_next_in">Sonraki evre (%1$s): %2$s kaldı</string>
 
     <!-- Geçmiş & İstatistik -->
     <string name="history_title">Geçmiş ve İstatistikler</string>
@@ -160,17 +143,9 @@
     <string name="perm_location_title">Hassas Konum (GPS)</string>
     <string name="perm_location_desc">İl ve ilçe bazlı tam güneş saatleri için</string>
     <string name="perm_install_title">Uygulama Kurulum İzni</string>
-    <string name="perm_install_desc">Uygulama içi güncelleme paketini kurmak için</string>
-    <string name="perm_notif_grant">Bildirim İzni Ver</string>
 
     <string name="pref_theme">Tema</string>
-    <string name="theme_system">Sistem</string>
-    <string name="theme_dark">Koyu</string>
-    <string name="theme_light">Açık</string>
     <string name="pref_streak_rule">Seri tamamlanma eşiği</string>
-    <string name="streak_rule_100" formatted="false">%100</string>
-    <string name="streak_rule_80" formatted="false">%80</string>
-    <string name="streak_rule_12h">En az 12s</string>
     <string name="pref_mood_note">Bitişte ruh hali ve kısa not sor</string>
     <string name="pref_mood_note_sub">Kapatılırsa bitişte tek dokunuşla doğrudan kaydedilir</string>
 
@@ -298,4 +273,32 @@
     <string name="loc_custom_name">Özel konum</string>
     <string name="loc_pick_city">Şehir listesinden seç (Ayarlar)</string>
     <string name="loc_permission_hint">Konum izni verilmediyse izin vermeden de koordinat girebilirsiniz.</string>
+
+    <!-- Yeme penceresi kapanış hatırlatması -->
+    <string name="pref_eat_reminder">Yeme penceresi kapanış hatırlatması</string>
+    <string name="pref_eat_reminder_sub">Pencere kapanmadan seçilen süre önce sessiz "son öğün" bildirimi</string>
+    <string name="pref_eat_reminder_option">%1$d dk önce</string>
+    <string name="chan_eat_reminder_name">Yeme Penceresi Hatırlatması</string>
+    <string name="notif_eat_reminder_title">Son öğün</string>
+    <string name="notif_eat_reminder_body">Yeme penceresi %1$d dk içinde kapanıyor.</string>
+
+    <!-- Otomatik yerel yedek -->
+    <string name="pref_auto_backup">Otomatik yerel yedek</string>
+    <string name="pref_auto_backup_sub">Oruç bitince seçilen klasöre JSON yedeği yazar, son 3 dosyayı tutar</string>
+    <string name="auto_backup_choose_folder">Klasör Seç</string>
+    <string name="auto_backup_change_folder">Klasörü Değiştir</string>
+    <string name="auto_backup_folder_selected">Seçili klasör: %1$s</string>
+    <string name="auto_backup_no_folder">Henüz klasör seçilmedi.</string>
+    <string name="auto_backup_hint">Yedekler seçilen klasörde fasila-yedek-*.json adıyla tutulur; eski dosyalar otomatik silinir.</string>
+
+    <!-- Sirkadiyen 7 günlük pencere -->
+    <string name="circadian_week_title">Sirkadiyen 7 Gün</string>
+    <string name="circadian_week_col_day">Gün</string>
+    <string name="circadian_week_col_sunset">Batış</string>
+    <string name="circadian_week_col_sunrise">Doğuş</string>
+    <string name="circadian_week_col_fast">Oruç</string>
+    <string name="circadian_week_today">Bugün</string>
+    <string name="circadian_week_tomorrow">Yarın</string>
+    <string name="circadian_week_duration_hm">%1$d sa %2$d dk</string>
+    <string name="circadian_week_duration_h">%1$d sa</string>
 </resources>

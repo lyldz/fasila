@@ -2,6 +2,8 @@ package com.lyldz.fasila
 
 import android.app.Application
 import android.content.Context
+import com.lyldz.fasila.core.SessionKind
+import com.lyldz.fasila.data.AutoBackup
 import com.lyldz.fasila.data.FasilaDatabase
 import com.lyldz.fasila.data.FasilaRepository
 import com.lyldz.fasila.data.FasilaSettings
@@ -18,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -63,10 +66,32 @@ class FasilaApp : Application() {
                     settings = settingsStore.current()
                 }
                 val active = dao.getActiveSession()
+                maybeAutoBackup(appCtx, settingsStore, repo, dao, settings)
                 AlertScheduler.rescheduleAll(appCtx, settings, active)
                 Notifier.updateOngoingNotification(appCtx, settings, active)
                 FasilaWidget.refreshAll(appCtx)
                 FasilaTileService.requestRefresh(appCtx)
+            }
+        }
+
+        private suspend fun maybeAutoBackup(
+            context: Context,
+            settingsStore: SettingsStore,
+            repo: FasilaRepository,
+            dao: com.lyldz.fasila.data.FasilaDao,
+            settings: FasilaSettings
+        ) {
+            if (!settings.onboarded || !settings.autoBackupEnabled || settings.autoBackupTreeUri.isBlank()) return
+            val latestFastEndMs = dao.getAllSessions()
+                .filter { it.phaseType == SessionKind.FASTING.name && it.endEpochMs != null }
+                .maxOfOrNull { it.endEpochMs!! } ?: return
+            if (latestFastEndMs <= settings.lastAutoBackupFastEndMs) return
+            val json = repo.exportBackupJson()
+            val ok = withContext(Dispatchers.IO) {
+                AutoBackup.writeBackup(context, settings.autoBackupTreeUri, json)
+            }
+            if (ok) {
+                settingsStore.update { it.copy(lastAutoBackupFastEndMs = latestFastEndMs) }
             }
         }
 

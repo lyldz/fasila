@@ -42,11 +42,15 @@ object Notifier {
     const val CHANNEL_ALERT_VIBRATE = "fasila_alert_vibrate"
     const val CHANNEL_ALERT_SILENT = "fasila_alert_silent"
     const val CHANNEL_PHASE = "fasila_phases"
+    const val CHANNEL_EAT_REMINDER = "fasila_eat_reminder"
     private const val LEGACY_CHANNEL_ALERT = "fasila_transition_alert"
+    /** Sıcak Kor: kanal ışık rengi. */
+    const val CHANNEL_LIGHT_COLOR = 0xFFE8845A.toInt()
 
     const val ID_ONGOING = 1001
     const val ID_TRANSITION_ALERT = 1002
     const val ID_PHASE = 1003
+    const val ID_EAT_REMINDER = 1004
 
     @Volatile
     private var cachedLogoBitmap: Bitmap? = null
@@ -63,6 +67,8 @@ object Notifier {
             setShowBadge(false)
             enableVibration(false)
             setSound(null, null)
+            enableLights(true)
+            lightColor = CHANNEL_LIGHT_COLOR
         }
 
         val alertSound = NotificationChannel(
@@ -72,6 +78,8 @@ object Notifier {
         ).apply {
             enableVibration(true)
             setShowBadge(true)
+            enableLights(true)
+            lightColor = CHANNEL_LIGHT_COLOR
         }
 
         val alertVibrate = NotificationChannel(
@@ -83,6 +91,8 @@ object Notifier {
             enableVibration(true)
             vibrationPattern = longArrayOf(0L, 220L, 140L, 220L)
             setShowBadge(true)
+            enableLights(true)
+            lightColor = CHANNEL_LIGHT_COLOR
         }
 
         val alertSilent = NotificationChannel(
@@ -93,6 +103,8 @@ object Notifier {
             setSound(null, null)
             enableVibration(false)
             setShowBadge(true)
+            enableLights(true)
+            lightColor = CHANNEL_LIGHT_COLOR
         }
 
         val phase = NotificationChannel(
@@ -101,9 +113,23 @@ object Notifier {
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
             setShowBadge(false)
+            enableLights(true)
+            lightColor = CHANNEL_LIGHT_COLOR
         }
 
-        nm.createNotificationChannels(listOf(ongoing, alertSound, alertVibrate, alertSilent, phase))
+        val eatReminder = NotificationChannel(
+            CHANNEL_EAT_REMINDER,
+            context.getString(R.string.chan_eat_reminder_name),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+            enableLights(true)
+            lightColor = CHANNEL_LIGHT_COLOR
+        }
+
+        nm.createNotificationChannels(listOf(ongoing, alertSound, alertVibrate, alertSilent, phase, eatReminder))
     }
 
     fun openAlertSoundChannelSettings(context: Context) {
@@ -438,6 +464,7 @@ object Notifier {
             else -> context.getString(R.string.alert_subtitle_eat_done)
         }
 
+        NotificationManagerCompat.from(context).cancel(ID_EAT_REMINDER)
         val channelId = channelIdForAlert(settings.alertSoundMode)
         val accentRes = if (kind == TransitionKind.FAST_DONE) R.color.notif_copper else R.color.notif_indigo
         val builder = NotificationCompat.Builder(context, channelId)
@@ -506,6 +533,37 @@ object Notifier {
 
         try {
             NotificationManagerCompat.from(context).notify(ID_PHASE, notif)
+        } catch (_: SecurityException) {
+            // İzin yoksa yoksay
+        }
+    }
+
+    fun showEatEndReminder(context: Context, settings: FasilaSettings) {
+        ensureChannels(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val pi = openAppPendingIntent(context, 31)
+        val notif = NotificationCompat.Builder(context, CHANNEL_EAT_REMINDER)
+            .setSmallIcon(R.drawable.ic_stat_fasila)
+            .setLargeIcon(getLogoLargeIcon(context))
+            .setColor(CHANNEL_LIGHT_COLOR)
+            .setContentTitle(context.getString(R.string.notif_eat_reminder_title))
+            .setContentText(
+                context.getString(R.string.notif_eat_reminder_body, settings.eatEndReminderMinutes)
+            )
+            .setContentIntent(pi)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setSilent(true)
+            .setAutoCancel(true)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(ID_EAT_REMINDER, notif)
         } catch (_: SecurityException) {
             // İzin yoksa yoksay
         }
