@@ -73,7 +73,6 @@
     <string name="stat_week_avg">7 Gün Ort.</string>
     <string name="stat_total_completed">Tamamlanan</string>
     <string name="stat_days_unit">%1$d gün</string>
-    <string name="action_add_past">+ Geçmişe Ekle</string>
     <string name="history_empty">Henüz tamamlanmış oruç kaydınız yok.</string>
     <string name="history_add_title">Geçmişe Oruç Ekle</string>
     <string name="history_edit_title">Oruç Kaydını Düzenle</string>
@@ -237,8 +236,6 @@
     <string name="home_edit_start_cd">Başlangıç saatini düzenle</string>
     <string name="home_update_badge">Güncelleme var</string>
     <string name="home_back">Geri</string>
-    <string name="home_protocol_chip">%1$s ›</string>
-    <string name="home_phase_detail_chip">Evre detayı ›</string>
     <string name="dial_cd_fasting">Oruç: %1$s kaldı, yüzde %2$d tamamlandı, bitiş %3$s</string>
     <string name="dial_cd_eating">Yeme penceresi: %1$s kaldı, bitiş %2$s</string>
     <string name="dial_cd_idle">Aktif oruç yok</string>
@@ -292,7 +289,7 @@
     <string name="auto_backup_hint">Yedekler seçilen klasörde fasila-yedek-*.json adıyla tutulur; eski dosyalar otomatik silinir.</string>
 
     <!-- Sirkadiyen 7 günlük pencere -->
-    <string name="circadian_week_title">Sirkadiyen 7 Gün</string>
+    <string name="circadian_week_title">SİRKADİYEN 7 GÜN</string>
     <string name="circadian_week_col_day">Gün</string>
     <string name="circadian_week_col_sunset">Batış</string>
     <string name="circadian_week_col_sunrise">Doğuş</string>

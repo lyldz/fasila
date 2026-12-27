@@ -324,7 +324,12 @@ fun SettingsScreen(
                     checked = s.preferExactAlarm,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(preferExactAlarm = v) } }
                 )
-                ReminderSettings(settings = state.settings, onUpdateSettings = onUpdateSettings)
+                HorizontalDivider(color = colors.track)
+                ReminderSettings(
+                    settings = state.settings,
+                    onUpdateSettings = onUpdateSettings,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
 
                 HorizontalDivider(color = colors.track)
                 Spacer(Modifier.height(8.dp))
@@ -541,10 +546,12 @@ fun SettingsScreen(
                         Text(stringResource(R.string.pref_import_json))
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(color = colors.track)
                 AutoBackupSettings(
                     settings = state.settings,
                     onUpdateSettings = onUpdateSettings,
-                    modifier = Modifier.padding(top = 8.dp)
+                    modifier = Modifier.padding(top = 12.dp)
                 )
                 Spacer(Modifier.height(8.dp))
                 TextButton(

@@ -16,10 +16,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lyldz.fasila.R
 import com.lyldz.fasila.core.CircadianWeekCalculator
 import com.lyldz.fasila.core.CircadianWeekDay
 import com.lyldz.fasila.data.FasilaSettings
+import com.lyldz.fasila.ui.theme.LocalCircadian
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -66,10 +68,11 @@ fun CircadianWeek(
     Column(modifier = modifier.fillMaxWidth()) {
         Text(
             text = stringResource(R.string.circadian_week_title),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface
+            style = MaterialTheme.typography.labelMedium,
+            letterSpacing = 1.2.sp,
+            color = LocalCircadian.current.ember
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = stringResource(R.string.circadian_week_col_day),

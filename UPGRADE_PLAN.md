@@ -151,3 +151,18 @@ Dalga 2 notları:
 3. **Dial efektleri.** "Parlayan halka" önceki bir ürün kararıydı. Öneri: nabız ve halo kalksın, ilerleme düz tek renk olsun. Alternatif: yalnız halka gradyanı kalsın.
 4. **Özellikler.** Üçünden hangileri yapılsın? (Öneri: 1 ve 2; 3 isteğe bağlı.)
 5. **Legacy ana ekran** silinsin mi? (Öneri: evet; git geçmişinde ve `yedek-2026-12-19-oled-ui` etiketinde geri dönüş mümkün.)
+
+## Uygulama ve Entegrasyon Özeti (2026-12-27)
+
+- **Dalga 1 (Paket C):** legacy ekran silindi, açılışta yükleme kapısı, `tr` kaynak filtresi, Room şeması, CI Robolectric önbelleği, özellik slotları.
+- **Dalga 2 (A ve B):** yeme penceresi hatırlatması, otomatik yerel yedek (son 3 dosya), sirkadiyen 7 günlük pencere; Kor/yeşil tek palet, yeni renklerde simge/logo, düz dial, AA kontrast, `tnum`, vektör ikonlar, silme onayı, kısa animasyonlar.
+- **Dalga 3 (entegrasyon):** merge'ler çakışmasız. Bildirim büyük simgesinin lacivert zemini düzeltildi, boşta kalan 3 string silindi, Ayarlar slot ayırıcıları ve 7 gün başlığının stili hizalandı.
+
+| Ölçüm | Önce (`f14334f`) | Sonra |
+|---|---|---|
+| Test | 96 | 117, 0 hata |
+| Lint | 50 uyarı, 12 `UnusedResources` | 0 hata, 38 uyarı, 0 `UnusedResources` |
+| İmzasız release APK | 2.469.272 bayt | 2.279.607 bayt (-189.665) |
+| Bağımlılık | 12 `implementation` + BOM | aynı |
+
+Cihazda veya emülatörde görsel doğrulama yapılmadı.

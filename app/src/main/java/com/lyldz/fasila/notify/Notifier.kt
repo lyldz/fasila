@@ -155,7 +155,7 @@ object Notifier {
             val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF0B0E1A.toInt()
+                color = 0xFF090504.toInt()
                 style = Paint.Style.FILL
             }
             val r = size / 2f
