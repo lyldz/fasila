@@ -67,6 +67,11 @@ data class FasilaSettings(
     val autoUpdateCheck: Boolean = true,
     val lastUpdateCheckMs: Long = 0L,
     val circadianSkippedUntilMs: Long = 0L,
+    val eatEndReminderEnabled: Boolean = false,
+    val eatEndReminderMinutes: Int = 30,
+    val autoBackupEnabled: Boolean = false,
+    val autoBackupTreeUri: String = "",
+    val lastAutoBackupFastEndMs: Long = 0L,
     val onboarded: Boolean = false
 ) {
     val protocol: FastingProtocol get() = FastingProtocol.fromId(protocolId)
@@ -82,6 +87,7 @@ data class FasilaSettings(
         val safeLat = if (latitude.isFinite()) latitude.coerceIn(-89.9, 89.9) else TurkeyCities.defaultCity.latitude
         val safeLon = if (longitude.isFinite()) longitude.coerceIn(-180.0, 180.0) else TurkeyCities.defaultCity.longitude
         val safeCity = cityName.trim().take(64).ifBlank { TurkeyCities.defaultCity.name }
+        val safeTreeUri = autoBackupTreeUri.trim().take(2048)
         return copy(
             protocolId = validProtocol,
             customFastHours = customFastHours.coerceIn(1, 168),
@@ -98,7 +104,11 @@ data class FasilaSettings(
             fullScreenAutoCloseMin = fullScreenAutoCloseMin.coerceIn(1, 30),
             themeModeId = validTheme,
             lastUpdateCheckMs = lastUpdateCheckMs.coerceAtLeast(0L),
-            circadianSkippedUntilMs = circadianSkippedUntilMs.coerceAtLeast(0L)
+            circadianSkippedUntilMs = circadianSkippedUntilMs.coerceAtLeast(0L),
+            eatEndReminderMinutes = if (eatEndReminderMinutes in setOf(15, 30, 60)) eatEndReminderMinutes else 30,
+            autoBackupTreeUri = safeTreeUri,
+            autoBackupEnabled = autoBackupEnabled && safeTreeUri.isNotBlank(),
+            lastAutoBackupFastEndMs = lastAutoBackupFastEndMs.coerceAtLeast(0L)
         )
     }
 }
@@ -134,6 +144,11 @@ class SettingsStore(private val context: Context) {
         val AUTO_UPDATE_CHECK = booleanPreferencesKey("auto_update_check")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
         val CIRCADIAN_SKIPPED_UNTIL_MS = longPreferencesKey("circadian_skipped_until_ms")
+        val EAT_END_REMINDER = booleanPreferencesKey("eat_end_reminder")
+        val EAT_END_REMINDER_MINUTES = intPreferencesKey("eat_end_reminder_minutes")
+        val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
+        val AUTO_BACKUP_TREE_URI = stringPreferencesKey("auto_backup_tree_uri")
+        val LAST_AUTO_BACKUP_FAST_END_MS = longPreferencesKey("last_auto_backup_fast_end_ms")
         val ONBOARDED = booleanPreferencesKey("onboarded")
     }
 
@@ -194,6 +209,11 @@ class SettingsStore(private val context: Context) {
             autoUpdateCheck = prefs[Keys.AUTO_UPDATE_CHECK] ?: defaults.autoUpdateCheck,
             lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: defaults.lastUpdateCheckMs,
             circadianSkippedUntilMs = prefs[Keys.CIRCADIAN_SKIPPED_UNTIL_MS] ?: defaults.circadianSkippedUntilMs,
+            eatEndReminderEnabled = prefs[Keys.EAT_END_REMINDER] ?: defaults.eatEndReminderEnabled,
+            eatEndReminderMinutes = prefs[Keys.EAT_END_REMINDER_MINUTES] ?: defaults.eatEndReminderMinutes,
+            autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: defaults.autoBackupEnabled,
+            autoBackupTreeUri = prefs[Keys.AUTO_BACKUP_TREE_URI] ?: defaults.autoBackupTreeUri,
+            lastAutoBackupFastEndMs = prefs[Keys.LAST_AUTO_BACKUP_FAST_END_MS] ?: defaults.lastAutoBackupFastEndMs,
             onboarded = prefs[Keys.ONBOARDED] ?: defaults.onboarded
         ).sanitized()
     }
@@ -225,6 +245,11 @@ class SettingsStore(private val context: Context) {
         prefs[Keys.AUTO_UPDATE_CHECK] = s.autoUpdateCheck
         prefs[Keys.LAST_UPDATE_CHECK_MS] = s.lastUpdateCheckMs
         prefs[Keys.CIRCADIAN_SKIPPED_UNTIL_MS] = s.circadianSkippedUntilMs
+        prefs[Keys.EAT_END_REMINDER] = s.eatEndReminderEnabled
+        prefs[Keys.EAT_END_REMINDER_MINUTES] = s.eatEndReminderMinutes
+        prefs[Keys.AUTO_BACKUP_ENABLED] = s.autoBackupEnabled
+        prefs[Keys.AUTO_BACKUP_TREE_URI] = s.autoBackupTreeUri
+        prefs[Keys.LAST_AUTO_BACKUP_FAST_END_MS] = s.lastAutoBackupFastEndMs
         prefs[Keys.ONBOARDED] = s.onboarded
     }
 }

@@ -59,6 +59,18 @@ class SettingsAndBackupTest {
     }
 
     @Test
+    fun newSettingsAreSanitizedAndBackupDefaultsStayCompatible() {
+        val clean = FasilaSettings(
+            eatEndReminderMinutes = 45,
+            autoBackupEnabled = true,
+            autoBackupTreeUri = "   "
+        ).sanitized()
+        assertEquals(30, clean.eatEndReminderMinutes)
+        assertFalse(clean.autoBackupEnabled)
+        assertEquals("", clean.autoBackupTreeUri)
+    }
+
+    @Test
     fun settingsSanitizedPreservesDistrictLabelUpTo64Chars() {
         val ilgin = FasilaSettings(cityName = "Konya · Ilgın").sanitized()
         assertEquals("Konya · Ilgın", ilgin.cityName)
@@ -82,6 +94,10 @@ class SettingsAndBackupTest {
             fullScreenAutoCloseMin = 10,
             autoUpdateCheck = false,
             themeModeId = ThemeMode.DARK.id,
+            eatEndReminderEnabled = true,
+            eatEndReminderMinutes = 15,
+            autoBackupEnabled = true,
+            autoBackupTreeUri = "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FFasila",
             onboarded = true
         )
         val sessions = listOf(
@@ -122,6 +138,13 @@ class SettingsAndBackupTest {
         assertEquals(90, restored.settings.fullScreenKeepScreenSec)
         assertEquals(10, restored.settings.fullScreenAutoCloseMin)
         assertFalse(restored.settings.autoUpdateCheck)
+        assertTrue(restored.settings.eatEndReminderEnabled)
+        assertEquals(15, restored.settings.eatEndReminderMinutes)
+        assertTrue(restored.settings.autoBackupEnabled)
+        assertEquals(
+            "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FFasila",
+            restored.settings.autoBackupTreeUri
+        )
         assertEquals(2, restored.sessions.size)
         assertEquals("Rahat geçti", restored.sessions[0].note)
         assertNull(restored.sessions[1].endEpochMs)
@@ -151,6 +174,10 @@ class SettingsAndBackupTest {
         assertEquals(AlertSoundMode.SOUND_VIBRATE.id, restored.settings.alertSoundModeId)
         assertFalse(restored.settings.ongoingCountdownMode)
         assertTrue(restored.settings.autoUpdateCheck)
+        assertFalse(restored.settings.eatEndReminderEnabled)
+        assertEquals(30, restored.settings.eatEndReminderMinutes)
+        assertFalse(restored.settings.autoBackupEnabled)
+        assertEquals("", restored.settings.autoBackupTreeUri)
     }
 
     @Test
