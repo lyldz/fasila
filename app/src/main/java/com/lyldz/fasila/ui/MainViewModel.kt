@@ -88,7 +88,9 @@ data class FasilaUiState(
     val selectedMonth: YearMonth = YearMonth.now(),
     val monthlyHeatmap: Map<LocalDate, DayHeatStatus> = emptyMap(),
     val nowEpochMs: Long = System.currentTimeMillis(),
-    val updateState: UpdateUiState = UpdateUiState.Idle
+    val updateState: UpdateUiState = UpdateUiState.Idle,
+    /** DataStore ve Room ilk kez okunana kadar false. */
+    val isLoaded: Boolean = false
 )
 
 sealed interface FasilaUiEffect {
@@ -267,7 +269,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectedMonth = st.month,
             monthlyHeatmap = st.heatmap,
             nowEpochMs = nowMs,
-            updateState = st.update
+            updateState = st.update,
+            isLoaded = true
         )
     }.onEach { ui ->
         guardClockAndRollover(ui)

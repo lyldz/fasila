@@ -30,6 +30,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,12 +50,10 @@ import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.ThemeMode
 import com.lyldz.fasila.data.Updater
 import com.lyldz.fasila.notify.Notifier
-import com.lyldz.fasila.ui.FasilaBottomBar
 import com.lyldz.fasila.ui.FasilaUiEffect
-import com.lyldz.fasila.ui.FeatureFlags
+import com.lyldz.fasila.ui.FasilaUiState
 import com.lyldz.fasila.ui.HomeIntents
 import com.lyldz.fasila.ui.HistoryScreen
-import com.lyldz.fasila.ui.HomeScreenLegacy
 import com.lyldz.fasila.ui.SubScreen
 import com.lyldz.fasila.ui.HomeScreen
 import com.lyldz.fasila.ui.MainTab
@@ -68,7 +67,9 @@ import com.lyldz.fasila.ui.theme.LocalFasilaColors
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 
 class MainActivity : ComponentActivity() {
 
@@ -89,7 +90,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         viewModel.onSystemSyncRequired = { FasilaApp.syncSystemSurfaces(applicationContext) }
         if (savedInstanceState == null) handlePhasesIntent(intent)
-        val appVersion = readAppVersionName()
+        val appVersion = BuildConfig.VERSION_NAME
 
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
@@ -254,74 +255,52 @@ class MainActivity : ComponentActivity() {
 
                 Scaffold(
                     modifier = Modifier.fillMaxSize(),
-                    containerColor = if (!FeatureFlags.LEGACY_HOME && state.settings.onboarded &&
-                        state.selectedTab == MainTab.TIMER
+                    containerColor = if (!state.isLoaded ||
+                        (state.settings.onboarded && state.selectedTab == MainTab.TIMER)
                     ) {
                         LocalCircadian.current.bg
                     } else {
                         colors.background
                     },
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    bottomBar = {
-                        if (state.settings.onboarded && FeatureFlags.LEGACY_HOME) {
-                            FasilaBottomBar(
-                                selectedTab = state.selectedTab,
-                                showSettingsBadge = hasUpdate,
-                                onSelect = { viewModel.selectTab(it) }
-                            )
-                        }
-                    }
+                    snackbarHost = { SnackbarHost(snackbarHostState) }
                 ) { innerPadding ->
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
                             .statusBarsPadding()
-                            .then(
-                                if (!state.settings.onboarded || !FeatureFlags.LEGACY_HOME) Modifier.navigationBarsPadding()
-                                else Modifier
-                            )
+                            .navigationBarsPadding()
                     ) {
-                        if (!state.settings.onboarded) {
-                            OnboardingScreen(
-                                onRequestPermissions = requestNotifPermission,
-                                onRequestGpsLocation = requestGpsOrRefresh,
-                                onManualLocationChosen = {
-                                    pendingLocationCallback = null
-                                    pendingLocationToken = null
-                                    viewModel.invalidatePendingGps()
-                                },
-                                onComplete = { proto, cFast, cEat, cityName, lat, lon, useGps ->
-                                    viewModel.completeOnboarding(
-                                        protocol = proto,
-                                        customFastHours = cFast,
-                                        customEatHours = cEat,
-                                        cityName = cityName,
-                                        latitude = lat,
-                                        longitude = lon,
-                                        useGpsLocation = useGps
-                                    )
-                                }
-                            )
-                        } else {
-                            val openSettingsTab = { viewModel.selectTab(MainTab.SETTINGS) }
-                            when (state.selectedTab) {
-                                MainTab.TIMER -> if (FeatureFlags.LEGACY_HOME) {
-                                    HomeScreenLegacy(
-                                        state = state,
-                                        appVersionName = appVersion,
-                                        hasUpdateAvailable = hasUpdate,
-                                        onOpenSettingsForUpdate = openSettingsTab,
-                                        onStartFast = viewModel::startFast,
-                                        onEndFast = viewModel::endFast,
-                                        onStopEating = viewModel::stopEatingWindow,
-                                        onAdjustStart = viewModel::adjustActiveStart,
-                                        onSelectProtocol = viewModel::selectProtocol,
-                                        onToggleTodayRest = viewModel::toggleTodayRestDay
-                                    )
-                                } else {
-                                    HomeScreen(
+                        LoadingGate(state.isLoaded) {
+                            if (!state.settings.onboarded) {
+                                OnboardingScreen(
+                                    onRequestPermissions = requestNotifPermission,
+                                    onRequestGpsLocation = requestGpsOrRefresh,
+                                    onManualLocationChosen = {
+                                        pendingLocationCallback = null
+                                        pendingLocationToken = null
+                                        viewModel.invalidatePendingGps()
+                                    },
+                                    onComplete = { proto, cFast, cEat, cityName, lat, lon, useGps ->
+                                        viewModel.completeOnboarding(
+                                            protocol = proto,
+                                            customFastHours = cFast,
+                                            customEatHours = cEat,
+                                            cityName = cityName,
+                                            latitude = lat,
+                                            longitude = lon,
+                                            useGpsLocation = useGps
+                                        )
+                                    }
+                                )
+                            } else {
+                                val openSettingsTab = { viewModel.selectTab(MainTab.SETTINGS) }
+                                // Aynı içerikte aynı örnek kalsın ki Geçmiş/Ayarlar saniyede bir yeniden çizilmesin.
+                                val pinned = state.pinnedForSlowScreens()
+                                val slowState = remember(pinned) { pinned }
+                                when (state.selectedTab) {
+                                    MainTab.TIMER -> HomeScreen(
                                         state = state,
                                         hasUpdateAvailable = hasUpdate,
                                         onOpenSettings = openSettingsTab,
@@ -336,45 +315,44 @@ class MainActivity : ComponentActivity() {
                                         onSetManualLocation = viewModel::setManualLocation,
                                         onRequestGpsLocation = { requestGpsOrRefresh {} }
                                     )
-                                }
-                                MainTab.HISTORY -> SubScreen(onBack = { viewModel.selectTab(MainTab.TIMER) }) {
-                                    HistoryScreen(
-                                        state = state,
-                                        onShiftMonth = viewModel::shiftMonth,
-                                        onToggleRestDay = viewModel::toggleRestDay,
-                                        onAddManualFast = viewModel::addManualPastFast,
-                                        onUpdateFast = viewModel::updatePastFast,
-                                        onDeleteFast = viewModel::deletePastFast
-                                    )
-                                }
-                                MainTab.SETTINGS -> SubScreen(onBack = { viewModel.selectTab(MainTab.TIMER) }) {
-                                    SettingsScreen(
-                                    state = state,
-                                    appVersionName = appVersion,
-                                    onUpdateSettings = viewModel::updateSettings,
-                                    onSelectCity = viewModel::selectCity,
-                                    onRequestGpsLocation = { requestGpsOrRefresh {} },
-                                    onRequestPostNotifPermission = requestNotifPermission,
-                                    onSendTestFullScreenAlert = {
-                                        Notifier.sendTestFullScreenAlert(context, state.settings)
-                                        Toast.makeText(
-                                            context,
-                                            context.getString(R.string.msg_test_alert_sent),
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    },
-                                    onExportJson = viewModel::exportBackup,
-                                    onImportJson = { importLauncher.launch(arrayOf("application/json", "*/*")) },
-                                    onResetDefaults = viewModel::resetSettings,
-                                    onCheckUpdates = { viewModel.checkForUpdates(appVersion) },
-                                    onDownloadAndInstall = viewModel::downloadAndInstall,
-                                    onOpenInstallPermission = {
-                                        runCatching {
-                                            context.startActivity(Updater.buildInstallPermissionIntent(context))
-                                        }
+                                    MainTab.HISTORY -> SubScreen(onBack = { viewModel.selectTab(MainTab.TIMER) }) {
+                                        HistoryScreen(
+                                            state = slowState,
+                                            onShiftMonth = viewModel::shiftMonth,
+                                            onToggleRestDay = viewModel::toggleRestDay,
+                                            onAddManualFast = viewModel::addManualPastFast,
+                                            onUpdateFast = viewModel::updatePastFast,
+                                            onDeleteFast = viewModel::deletePastFast
+                                        )
                                     }
-                                )
-                            
+                                    MainTab.SETTINGS -> SubScreen(onBack = { viewModel.selectTab(MainTab.TIMER) }) {
+                                        SettingsScreen(
+                                            state = slowState,
+                                            appVersionName = appVersion,
+                                            onUpdateSettings = viewModel::updateSettings,
+                                            onSelectCity = viewModel::selectCity,
+                                            onRequestGpsLocation = { requestGpsOrRefresh {} },
+                                            onRequestPostNotifPermission = requestNotifPermission,
+                                            onSendTestFullScreenAlert = {
+                                                Notifier.sendTestFullScreenAlert(context, state.settings)
+                                                Toast.makeText(
+                                                    context,
+                                                    context.getString(R.string.msg_test_alert_sent),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            },
+                                            onExportJson = viewModel::exportBackup,
+                                            onImportJson = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                                            onResetDefaults = viewModel::resetSettings,
+                                            onCheckUpdates = { viewModel.checkForUpdates(appVersion) },
+                                            onDownloadAndInstall = viewModel::downloadAndInstall,
+                                            onOpenInstallPermission = {
+                                                runCatching {
+                                                    context.startActivity(Updater.buildInstallPermissionIntent(context))
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -388,14 +366,24 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         FasilaApp.syncSystemSurfaces(applicationContext)
     }
+}
 
-    private fun readAppVersionName(): String = runCatching {
-        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(packageName, 0)
-        }
-        info.versionName ?: "0.4.1"
-    }.getOrDefault("0.4.1")
+/** DataStore okunana kadar hiçbir şey çizme: kurulum ekranı soğuk açılışta yanıp sönmesin. */
+@Composable
+internal fun LoadingGate(isLoaded: Boolean, content: @Composable () -> Unit) {
+    if (isLoaded) content()
+}
+
+/**
+ * Geçmiş ve Ayarlar için saniyelik alanları sabitler. Bu ekranlar "şimdi"yi yalnız gün
+ * çözünürlüğünde kullanır.
+ */
+internal fun FasilaUiState.pinnedForSlowScreens(zone: ZoneId = ZoneId.systemDefault()): FasilaUiState {
+    val blank = FasilaUiState()
+    return copy(
+        nowEpochMs = Instant.ofEpochMilli(nowEpochMs).atZone(zone).toLocalDate()
+            .atStartOfDay(zone).toInstant().toEpochMilli(),
+        timerSnapshot = blank.timerSnapshot,
+        circadianSchedule = blank.circadianSchedule
+    )
 }

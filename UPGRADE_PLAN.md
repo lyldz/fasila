@@ -2,6 +2,14 @@
 
 Taban: `origin/main` @ `f14334f` (2026-12-24). Kurallar: `STANDARDS.md`. Bu turda uygulama kodu değişmedi.
 
+## Onaylanan Sahip Kararları (2026-12-27)
+
+1. **Palet:** her yerde sıcak Kor ve sakin yeşil; vurgu `#E8845A` (koyu) / `#A9441F` (açık), yeme durumu `#9DBFA4` / `#3F6B4F`.
+2. **Simge ve logo:** şekil korunur, yeni renklere uyarlanır.
+3. **Ana sayaç:** parlayan halka ve nabız kaldırılır, ilerleme düz tek renk olur.
+4. **Yeni özellikler:** üçü de onaylandı (yeme penceresi kapanış hatırlatması, otomatik yerel yedek / son 3 dosya, sirkadiyen 7 günlük pencere).
+5. **Eski ana ekran:** silinir (Dalga 1'de silindi).
+
 ## 1. Mevcut durum
 
 | Ölçüm | Değer |
@@ -117,7 +125,23 @@ Dosyalar: `K/ui/theme/**`, `K/ui/{HomeScreen,CircadianDial,PhasesHistorySheet,Ho
 
 Temiz build, testler yeşil, öncesi/sonrası APK boyutu, gradyan/indigo araması, cihazda 3 senaryo: soğuk açılış; oruç başlat/bitir ve canlı bildirim; Ayarlar ile ana ekranın açık/koyu görünümü.
 
-## 5. Sahip kararı gereken noktalar
+## Dalga 1 sonucu ve Dalga 2 sözleşmeleri
+
+Paket C tamamlandı: 99 test geçti, imzasız release APK 2.262.816 bayt (önce 2.469.272). Lint 62 uyarı; artışın nedeni legacy ile birlikte boşa çıkan stringler (`UnusedResources` 25, Paket A siler).
+
+Slot composable'ları `K/ui/feature/` altında (paket `com.lyldz.fasila.ui.feature`). İmzalar sabit; **A içlerini doldurur, B yalnız çağırır.**
+
+- `ReminderSettings(settings: FasilaSettings, onUpdateSettings: ((FasilaSettings) -> FasilaSettings) -> Unit, modifier: Modifier = Modifier)`: Ayarlar'da "Tam Ekran ve Bildirimler" kartının içine; kart ve başlık çizmez.
+- `AutoBackupSettings(...)`: aynı parametreler; yedek dışa/içe aktarma kartının içine; kart ve başlık çizmez; klasör seçici kendi içinde.
+- `CircadianWeek(settings: FasilaSettings, nowEpochMs: Long, modifier: Modifier = Modifier)`: faz çekmecesine; sirkadiyen değilse hiçbir şey çizmez, başlığını kendisi çizer.
+
+Dalga 2 notları:
+- A, slot içlerinde `LocalFasilaColors` / `LocalCircadian` belirteçlerini okur; B belirteç adlarını değiştirmez, yalnız değerlerini.
+- Geçmiş ve Ayarlar'a `pinnedForSlowScreens()` ile sabitlenmiş state gelir: `nowEpochMs` gün başıdır, `timerSnapshot` ve `circadianSchedule` boştur. Bu ekranlarda canlı saat gerekiyorsa slot içinde ayrıca okunmalı.
+- `MainTab.labelRes` kaldırıldı; `nav_*` stringleri boşta.
+- `FasilaSettings`'e yeni alan ekleyen A, `Backup` dışa/içe aktarmayı da güncellemeyi değerlendirmeli.
+
+## 5. Sahip kararı gereken noktalar (karara bağlandı, yukarıya bakın)
 
 1. **Palet.** `fasila.md` "Palet 3: Gece İndigosu ve Bakır" kararını kesin olarak yazıyor, STANDARDS ise indigoyu yasaklıyor; ana ekran da zaten sıcak palete geçmiş.
    - **a (öneri):** Her yerde sıcak "Kor" paleti; vurgu `#E8845A` / `#A9441F`, yeme durumu için sakin yeşil `#9DBFA4` / `#3F6B4F` (zeminde 10,07 ve 5,62).

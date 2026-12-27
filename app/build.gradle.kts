@@ -53,8 +53,14 @@ android {
         jvmTarget = "17"
     }
 
+    androidResources {
+        // Arayüz yalnız Türkçe; kütüphanelerin diğer dil kaynakları APK'ya girmesin.
+        localeFilters += "tr"
+    }
+
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     lint {
@@ -65,6 +71,10 @@ android {
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 tasks.withType<Test>().configureEach {

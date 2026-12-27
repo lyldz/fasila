@@ -18,10 +18,6 @@ import com.lyldz.fasila.ui.theme.LocalFasilaColors
 /** Alt gezinme çubuğu olmadığında Ayarlar / Tüm Geçmiş gibi tam sayfa ekranlar için "Geri" satırı. */
 @Composable
 fun SubScreen(onBack: () -> Unit, content: @Composable () -> Unit) {
-    if (FeatureFlags.LEGACY_HOME) {
-        content()
-        return
-    }
     val colors = LocalFasilaColors.current
     Column(modifier = Modifier.fillMaxSize().background(colors.background)) {
         TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
