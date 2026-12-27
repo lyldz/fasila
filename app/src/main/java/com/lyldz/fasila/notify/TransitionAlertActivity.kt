@@ -16,6 +16,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,11 +39,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -63,11 +63,12 @@ import com.lyldz.fasila.data.FasilaRepository
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.SettingsStore
 import com.lyldz.fasila.ui.Format
+import com.lyldz.fasila.ui.pressScale
 import com.lyldz.fasila.ui.theme.FasilaTheme
 import com.lyldz.fasila.ui.theme.LocalFasilaColors
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.launch
 
 enum class TransitionKind {
     FAST_DONE,
@@ -344,6 +345,7 @@ private fun TransitionAlertScreen(
     onDismiss: () -> Unit
 ) {
     val colors = LocalFasilaColors.current
+    val pressSource = remember { MutableInteractionSource() }
     val zone = ZoneId.systemDefault()
     val protocol = FastingProtocol.fromId(payload.protocolId)
     val isCircadian = protocol.isCircadian || payload.kind == TransitionKind.CIRCADIAN_SUNSET
@@ -414,15 +416,7 @@ private fun TransitionAlertScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(
-                        Color(0x33E07A5F),
-                        Color(0x20818CF8),
-                        colors.background
-                    )
-                )
-            )
+            .background(colors.background)
             .safeDrawingPadding()
             .padding(horizontal = 24.dp, vertical = 20.dp)
     ) {
@@ -452,16 +446,18 @@ private fun TransitionAlertScreen(
 
                 Spacer(Modifier.height(22.dp))
 
+                // Yeme penceresi bitişi sakin yeşil, oruç geçişleri Kor.
+                val badgeColor = if (payload.kind == TransitionKind.EAT_DONE) colors.indigo else colors.copper
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = colors.indigoSoft,
-                    border = BorderStroke(1.dp, colors.indigo)
+                    color = if (payload.kind == TransitionKind.EAT_DONE) colors.indigoSoft else colors.copperSoft,
+                    border = BorderStroke(1.dp, badgeColor)
                 ) {
                     Text(
                         text = badgeText,
                         style = MaterialTheme.typography.labelMedium,
                         letterSpacing = 1.2.sp,
-                        color = colors.indigo,
+                        color = badgeColor,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                 }
@@ -522,6 +518,7 @@ private fun TransitionAlertScreen(
             ) {
                 if (isCircadian) {
                     Button(
+                        interactionSource = pressSource,
                         onClick = onDismiss,
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -531,6 +528,7 @@ private fun TransitionAlertScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(56.dp)
+                            .pressScale(pressSource)
                     ) {
                         Text(
                             text = stringResource(R.string.action_ok_close),
@@ -557,7 +555,7 @@ private fun TransitionAlertScreen(
                     TextButton(onClick = onMarkRestToday) {
                         Text(
                             text = stringResource(R.string.action_mark_rest_today),
-                            color = colors.indigo,
+                            color = colors.mutedText,
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -570,6 +568,7 @@ private fun TransitionAlertScreen(
                         else -> stringResource(R.string.alert_action_start_fast)
                     }
                     Button(
+                        interactionSource = pressSource,
                         onClick = onPrimaryAction,
                         shape = RoundedCornerShape(28.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -579,6 +578,7 @@ private fun TransitionAlertScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(56.dp)
+                            .pressScale(pressSource)
                     ) {
                         Text(
                             text = primaryText,

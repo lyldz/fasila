@@ -174,7 +174,7 @@ fun HomeOverlays(
                                         Text(
                                             text = state.settings.cityName,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = colors.indigo
+                                            color = colors.mutedText
                                         )
                                     }
                                 }
@@ -288,10 +288,10 @@ fun HomeOverlays(
                         val isCurrent = snap.currentPhase == phase
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (isCurrent) colors.indigoSoft else colors.background,
+                            color = if (isCurrent) colors.copperSoft else colors.background,
                             border = BorderStroke(
                                 1.dp,
-                                if (isCurrent) colors.indigo else colors.cardBorder
+                                if (isCurrent) colors.copper else colors.cardBorder
                             )
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
@@ -302,7 +302,7 @@ fun HomeOverlays(
                                     Text(
                                         text = "${phase.index}. ${phase.title}",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = if (isCurrent) colors.indigo else colors.text
+                                        color = if (isCurrent) colors.copper else colors.text
                                     )
                                     Text(
                                         text = phase.shortLabel,

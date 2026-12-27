@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_phase_detail_chip_ui">Evre detayı</string>
+    <string name="history_prev_month_cd">Önceki ay</string>
+    <string name="history_next_month_cd">Sonraki ay</string>
+    <string name="history_add_past_ui">Geçmişe Ekle</string>
+    <string name="history_delete_confirm_title">Kayıt silinsin mi?</string>
+    <string name="history_delete_confirm_body">Bu oruç kaydı kalıcı olarak silinir; geri alınamaz.</string>
+    <string name="action_retry">Tekrar dene</string>
+</resources>
