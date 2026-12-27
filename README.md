@@ -46,6 +46,7 @@
 ### Protokoller
 - `12:12`, `14:10`, `16:8`, `18:6`, `20:4`, `OMAD (23:1)`, `36 Saat`, `5:2 (24s)` ve **özel** oruç/yeme süresi.
 - **Sirkadiyen mod:** Gün batımında başlayıp gün doğumunda biten oruç. Güneş saatleri cihaz içinde astronomik hesapla bulunur; konum GPS ile ya da il seçimiyle (81 il listesi) belirlenir, gün batımı/doğumu için ±120 dakikaya kadar kaydırma ofseti verilebilir.
+- Faz çekmecesinde sirkadiyen **7 günlük pencere**: gün batımı, gün doğumu ve gece orucu süresi.
 - Aktif oruç sürerken protokol değiştirildiğinde mevcut hedefe mi yoksa sonraki oruca mı uygulanacağı sorulur.
 
 ### Gerçek Hayata Uyum
@@ -62,11 +63,13 @@
 - Oruç/yeme geçişlerinde **tam ekran uyarı** (`FullScreenIntent`; kilit ekranında gösterilebilir) ve gecikmeli erteleme eylemi (varsayılan 30 dk, ayarlanabilir).
 - Sabit canlı sayaç bildirimi (ilerleme çubuklu; geri sayım/ileri sayım modu) ve isteğe bağlı evre bildirimleri.
 - Jetpack Glance ana ekran widget'ı ve Hızlı Ayarlar kutucuğu (*Quick Settings Tile*).
+- İsteğe bağlı yeme penceresi kapanış hatırlatması (15 / 30 / 60 dk önce, sessiz; varsayılan kapalı).
 - Uyarı sesi modu: sesli + titreşim, yalnızca titreşim veya sessiz görsel.
 - Cihaz yeniden başlatma, saat/saat dilimi değişimi ve uygulama güncellemesi sonrası alarmların yeniden kurulması.
 
 ### Veri, Görünüm ve Güncelleme
 - Yerel JSON yedekleme ve geri yükleme. JSON dosyası konum, geçmiş ve notları okunabilir biçimde içerebilir. Geri yükleme onaylandığında mevcut geçmiş, mola günleri ve ayarlar yedekteki verilerle değiştirilir.
+- İsteğe bağlı otomatik yerel yedek: oruç bitince seçilen klasöre JSON yazar, son 3 dosyayı tutar.
 - Sistem / Koyu / Açık tema seçeneği, ilk açılış kurulum ekranı.
 - GitHub Releases üzerinden uygulama içi güncelleme. APK ile eşleşen SHA-256 dosyası zorunludur. Uygulama paket adını ve sürüm kodunu denetler, Android kurulum sırasında imzayı doğrular. Otomatik denetim ayarlardan kapatılabilir.
 

@@ -154,6 +154,8 @@ Dalga 2 notları:
 
 ## Uygulama ve Entegrasyon Özeti (2026-12-27)
 
+Bu tur **v0.5.0** (`versionCode 500`) olarak yayınlanır.
+
 - **Dalga 1 (Paket C):** legacy ekran silindi, açılışta yükleme kapısı, `tr` kaynak filtresi, Room şeması, CI Robolectric önbelleği, özellik slotları.
 - **Dalga 2 (A ve B):** yeme penceresi hatırlatması, otomatik yerel yedek (son 3 dosya), sirkadiyen 7 günlük pencere; Kor/yeşil tek palet, yeni renklerde simge/logo, düz dial, AA kontrast, `tnum`, vektör ikonlar, silme onayı, kısa animasyonlar.
 - **Dalga 3 (entegrasyon):** merge'ler çakışmasız. Bildirim büyük simgesinin lacivert zemini düzeltildi, boşta kalan 3 string silindi, Ayarlar slot ayırıcıları ve 7 gün başlığının stili hizalandı.
