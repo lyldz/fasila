@@ -86,7 +86,7 @@ class SmallScreenSmokeTest {
         waitFor("FAZ AKIŞI")
         tap("Tüm geçmiş")
         waitFor("Geçmiş ve İstatistikler")
-        tap("‹ Geri")
+        tap("Geri")
         waitFor("Orucu Bitir")
 
         tapDesc("Ayarlar")

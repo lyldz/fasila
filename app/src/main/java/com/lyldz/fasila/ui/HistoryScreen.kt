@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,9 +25,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -81,11 +87,14 @@ fun HistoryScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var editingSession by remember { mutableStateOf<SessionEntity?>(null) }
     var selectedDateForRest by remember { mutableStateOf<LocalDate?>(null) }
+    var confirmDeleteId by remember { mutableStateOf<Long?>(null) }
+    val addSource = remember { MutableInteractionSource() }
 
     LazyColumn(
         modifier = modifier
+            .screenEnter()
             .fillMaxSize()
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "header") {
@@ -100,16 +109,52 @@ fun HistoryScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = colors.text
                 )
-                OutlinedButton(
-                    onClick = { showAddDialog = true },
-                    shape = RoundedCornerShape(18.dp),
-                    border = BorderStroke(1.dp, colors.copper)
+                // Boş durumda tek aksiyon aşağıdaki karttadır.
+                if (state.completedFasts.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { showAddDialog = true },
+                        shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, colors.copper)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = colors.copper, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.history_add_past_ui),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.copper
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.completedFasts.isEmpty()) {
+            item(key = "empty") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.card,
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = stringResource(R.string.action_add_past),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.copper
-                    )
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.history_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.mutedText,
+                            textAlign = TextAlign.Center
+                        )
+                        Button(
+                            onClick = { showAddDialog = true },
+                            interactionSource = addSource,
+                            modifier = Modifier.heightIn(min = 48.dp).pressScale(addSource)
+                        ) {
+                            Text(stringResource(R.string.history_add_past_ui))
+                        }
+                    }
                 }
             }
         }
@@ -130,7 +175,7 @@ fun HistoryScreen(
                     StatCard(
                         title = stringResource(R.string.stat_longest_streak),
                         value = stringResource(R.string.stat_days_unit, state.stats.longestStreak),
-                        accent = colors.indigo,
+                        accent = colors.text,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -161,22 +206,30 @@ fun HistoryScreen(
                 color = colors.card,
                 border = BorderStroke(1.dp, colors.cardBorder)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 2.dp, vertical = 10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { onShiftMonth(-1) }) {
-                            Text("‹", style = MaterialTheme.typography.titleLarge, color = colors.text)
+                        IconButton(onClick = { onShiftMonth(-1) }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                contentDescription = stringResource(R.string.history_prev_month_cd),
+                                tint = colors.text
+                            )
                         }
                         Text(
                             text = Format.monthTitle(state.selectedMonth),
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.text
                         )
-                        TextButton(onClick = { onShiftMonth(1) }) {
-                            Text("›", style = MaterialTheme.typography.titleLarge, color = colors.text)
+                        IconButton(onClick = { onShiftMonth(1) }) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = stringResource(R.string.history_next_month_cd),
+                                tint = colors.text
+                            )
                         }
                     }
 
@@ -200,17 +253,15 @@ fun HistoryScreen(
                     val totalCells = leadingEmpty + daysInMonth
                     val rows = (totalCells + 6) / 7
 
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Hücre aralığı dolgu olarak içeride: dokunma alanı 48 dp yüksek, tam sütun geniş.
+                    Column {
                         for (r in 0 until rows) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth()) {
                                 for (c in 0 until 7) {
                                     val cellIdx = r * 7 + c
                                     val dayNum = cellIdx - leadingEmpty + 1
                                     if (dayNum < 1 || dayNum > daysInMonth) {
-                                        Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+                                        Spacer(modifier = Modifier.weight(1f).height(48.dp))
                                     } else {
                                         val date = state.selectedMonth.atDay(dayNum)
                                         val isToday = date == today
@@ -234,10 +285,13 @@ fun HistoryScreen(
                                         }
                                         val shape = RoundedCornerShape(8.dp)
                                         Box(
-                                            contentAlignment = Alignment.Center,
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .aspectRatio(1f)
+                                                .height(48.dp)
+                                                .clickable(enabled = !isFuture) {
+                                                    selectedDateForRest = date
+                                                }
+                                                .padding(2.dp)
                                                 .clip(shape)
                                                 .background(bgColor)
                                                 .then(
@@ -252,10 +306,8 @@ fun HistoryScreen(
                                                             shape = shape
                                                         )
                                                     } else Modifier
-                                                )
-                                                .clickable(enabled = !isFuture) {
-                                                    selectedDateForRest = date
-                                                }
+                                                ),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = "$dayNum",
@@ -272,7 +324,7 @@ fun HistoryScreen(
 
                     Spacer(Modifier.height(10.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -284,24 +336,7 @@ fun HistoryScreen(
             }
         }
 
-        if (state.completedFasts.isEmpty()) {
-            item(key = "empty") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = colors.card,
-                    border = BorderStroke(1.dp, colors.cardBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = stringResource(R.string.history_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.mutedText,
-                        modifier = Modifier.padding(20.dp),
-                        textAlign = TextAlign.Center
-                    )
-                }
-            }
-        } else {
+        if (state.completedFasts.isNotEmpty()) {
             items(state.completedFasts, key = { it.id }) { session ->
                 val endMs = session.endEpochMs ?: session.startEpochMs
                 val durationMin = ((endMs - session.startEpochMs) / 60_000L).toInt()
@@ -333,7 +368,7 @@ fun HistoryScreen(
                                 Text(
                                     text = protoTitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = colors.indigo
+                                    color = colors.mutedText
                                 )
                                 if (mood != null) {
                                     Spacer(Modifier.width(8.dp))
@@ -598,15 +633,35 @@ fun HistoryScreen(
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = {
-                        onDeleteFast(session.id)
-                        editingSession = null
-                    }) {
+                    TextButton(onClick = { confirmDeleteId = session.id }) {
                         Text(stringResource(R.string.action_delete), color = colors.copper)
                     }
                     TextButton(onClick = { editingSession = null }) {
                         Text(stringResource(R.string.action_cancel))
                     }
+                }
+            }
+        )
+    }
+
+    // Silme onayı: kayıt geri alınamadığı için ikinci adım.
+    confirmDeleteId?.let { id ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteId = null },
+            title = { Text(stringResource(R.string.history_delete_confirm_title)) },
+            text = { Text(stringResource(R.string.history_delete_confirm_body)) },
+            confirmButton = {
+                Button(onClick = {
+                    onDeleteFast(id)
+                    confirmDeleteId = null
+                    editingSession = null
+                }) {
+                    Text(stringResource(R.string.action_delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteId = null }) {
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         )

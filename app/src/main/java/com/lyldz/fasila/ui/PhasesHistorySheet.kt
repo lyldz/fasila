@@ -17,7 +17,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -31,7 +34,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -48,6 +50,7 @@ import com.lyldz.fasila.core.SessionKind
 import com.lyldz.fasila.core.WeeklyConsistency
 import com.lyldz.fasila.core.WeeklyConsistencyCalculator
 import com.lyldz.fasila.data.SessionEntity
+import com.lyldz.fasila.ui.feature.CircadianWeek
 import com.lyldz.fasila.ui.theme.CircadianTokens
 import com.lyldz.fasila.ui.theme.LocalCircadian
 import com.lyldz.fasila.ui.theme.Oklab
@@ -111,6 +114,11 @@ fun PhasesHistorySheet(
             )
             Spacer(Modifier.height(18.dp))
             PhaseFlowSection(state, tk)
+            CircadianWeek(
+                settings = state.settings,
+                nowEpochMs = state.nowEpochMs,
+                modifier = Modifier.padding(top = 22.dp)
+            )
             Spacer(Modifier.height(22.dp))
             WeeklySection(state, weekly, tk)
             Spacer(Modifier.height(22.dp))
@@ -237,13 +245,7 @@ private fun PhaseBar(elapsedMs: Long, spanHours: Int, tk: CircadianTokens, kind:
             val fill = ((h - g.startHour) / (end - g.startHour).toFloat()).coerceIn(0f, 1f)
             drawRoundSeg(tk.track, x, y, segW, barH)
             if (kind != null && fill > 0f) {
-                drawRoundSeg(
-                    brush = Brush.horizontalGradient(
-                        listOf(Oklab.lerp(tk.ember, tk.bg, 0.4f), Oklab.lerp(tk.ember, tk.amber, fill)),
-                        startX = x, endX = x + segW
-                    ),
-                    x = x, y = y, w = segW * fill, h = barH
-                )
+                if (segW * fill > 0f) drawRoundSeg(tk.ember, x, y, segW * fill, barH)
             }
             x += segW + gap
         }
@@ -259,7 +261,7 @@ private fun PhaseBar(elapsedMs: Long, spanHours: Int, tk: CircadianTokens, kind:
                 }
                 acc += segW + gap
             }
-            drawCircle(tk.ember.copy(alpha = 0.25f), 9.dp.toPx(), Offset(px, size.height / 2f))
+            drawCircle(tk.surface, 7.dp.toPx(), Offset(px, size.height / 2f))
             drawCircle(tk.amber, 5.dp.toPx(), Offset(px, size.height / 2f))
         }
     }
@@ -267,11 +269,6 @@ private fun PhaseBar(elapsedMs: Long, spanHours: Int, tk: CircadianTokens, kind:
 
 private fun DrawScope.drawRoundSeg(color: Color, x: Float, y: Float, w: Float, h: Float) {
     drawRoundRect(color, Offset(x, y), Size(w, h), CornerRadius(h / 2f))
-}
-
-private fun DrawScope.drawRoundSeg(brush: Brush, x: Float, y: Float, w: Float, h: Float) {
-    if (w <= 0f) return
-    drawRoundRect(brush, Offset(x, y), Size(w, h), CornerRadius(h / 2f))
 }
 
 @Composable
@@ -313,13 +310,7 @@ private fun WeeklySection(state: FasilaUiState, weekly: WeeklyConsistency, tk: C
                     if (bh > 0f) {
                         val reached = d.minutes >= targetMin
                         drawRoundRect(
-                            brush = Brush.verticalGradient(
-                                listOf(
-                                    if (reached) tk.amber else Oklab.lerp(tk.ember, tk.bg, 0.25f),
-                                    if (reached) tk.ember else Oklab.lerp(tk.ember, tk.bg, 0.55f)
-                                ),
-                                startY = barArea - bh, endY = barArea
-                            ),
+                            color = if (reached) tk.ember else Oklab.lerp(tk.ember, tk.bg, 0.45f),
                             topLeft = Offset(bx, barArea - bh),
                             size = Size(barW, bh),
                             cornerRadius = CornerRadius(5.dp.toPx())
@@ -401,12 +392,23 @@ private fun RecentSection(fasts: List<SessionEntity>, today: LocalDate, zone: Zo
             val doneCd = stringResource(
                 if (s.completedTarget) R.string.drawer_done_cd else R.string.drawer_partial_cd
             )
-            Text(
-                text = if (s.completedTarget) "✓" else "●",
-                color = if (s.completedTarget) tk.amber else tk.ember.copy(alpha = 0.7f),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.semantics { contentDescription = doneCd }
-            )
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .semantics { contentDescription = doneCd },
+                contentAlignment = Alignment.Center
+            ) {
+                if (s.completedTarget) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = tk.amber)
+                } else {
+                    Box(
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(tk.ember.copy(alpha = 0.7f))
+                    )
+                }
+            }
         }
     }
 }

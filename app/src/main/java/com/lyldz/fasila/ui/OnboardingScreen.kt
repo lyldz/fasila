@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,9 +21,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -74,6 +78,7 @@ fun OnboardingScreen(
     var chosenLon by remember { mutableDoubleStateOf(TurkeyCities.defaultCity.longitude) }
     var useGps by remember { mutableStateOf(false) }
     var showCityPicker by remember { mutableStateOf(false) }
+    val nextSource = remember { MutableInteractionSource() }
 
     BackHandler(enabled = step > 0) {
         step--
@@ -213,13 +218,7 @@ fun OnboardingScreen(
                                     }
                                     if (proto.isCircadian && selected) {
                                         Spacer(Modifier.height(10.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = colors.background,
-                                            border = BorderStroke(1.dp, colors.cardBorder),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Column(modifier = Modifier.padding(12.dp)) {
+                                        Column {
                                                 Text(
                                                     text = stringResource(R.string.onb_city_card_title),
                                                     style = MaterialTheme.typography.labelSmall,
@@ -229,7 +228,7 @@ fun OnboardingScreen(
                                                 Text(
                                                     text = if (useGps) "$chosenCity (GPS)" else chosenCity,
                                                     style = MaterialTheme.typography.titleMedium,
-                                                    color = colors.indigo
+                                                    color = colors.text
                                                 )
                                                 Spacer(Modifier.height(8.dp))
                                                 Row(
@@ -251,7 +250,7 @@ fun OnboardingScreen(
                                                         Text(
                                                             text = stringResource(R.string.action_find_gps),
                                                             style = MaterialTheme.typography.labelMedium,
-                                                            color = colors.indigo
+                                                            color = colors.copper
                                                         )
                                                     }
                                                     OutlinedButton(
@@ -266,7 +265,6 @@ fun OnboardingScreen(
                                                         )
                                                     }
                                                 }
-                                            }
                                         }
                                     }
                                 }
@@ -378,12 +376,23 @@ fun OnboardingScreen(
                                             shape = RoundedCornerShape(12.dp),
                                             color = colors.indigoSoft
                                         ) {
-                                            Text(
-                                                text = "✓ ${stringResource(R.string.perm_ready_badge)}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = colors.indigo,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = colors.indigo,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = stringResource(R.string.perm_ready_badge),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = colors.indigo
+                                                )
+                                            }
                                         }
                                     } else {
                                         OutlinedButton(
@@ -429,6 +438,7 @@ fun OnboardingScreen(
                 }
             }
             Button(
+                interactionSource = nextSource,
                 onClick = {
                     if (step < 2) {
                         step++
@@ -452,6 +462,7 @@ fun OnboardingScreen(
                 modifier = Modifier
                     .weight(1f)
                     .height(52.dp)
+                    .pressScale(nextSource)
             ) {
                 Text(
                     text = stringResource(if (step < 2) R.string.onb_next else R.string.onb_start),
