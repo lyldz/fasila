@@ -271,10 +271,16 @@ object Notifier {
                     else -> active.startEpochMs
                 }
                 val endPi = if (isFasting) {
-                    actionBroadcastPi(context, 11, NotificationActionReceiver.ACTION_END_FAST)
+                    actionBroadcastPi(
+                        context, 11, NotificationActionReceiver.ACTION_END_FAST,
+                        active.id, active.startEpochMs, targetMs
+                    )
                 } else null
                 val startPi = if (!isFasting && !proto.isCircadian) {
-                    actionBroadcastPi(context, 13, NotificationActionReceiver.ACTION_START_FAST)
+                    actionBroadcastPi(
+                        context, 13, NotificationActionReceiver.ACTION_START_FAST,
+                        active.id, active.startEpochMs, targetMs
+                    )
                 } else null
                 LiveProgressNotification.build(
                     context = context,
@@ -344,19 +350,34 @@ object Notifier {
 
         if (proto.isCircadian) {
             if (isFasting) {
-                val endPi = actionBroadcastPi(context, 11, NotificationActionReceiver.ACTION_END_FAST)
+                val endPi = actionBroadcastPi(
+                    context, 11, NotificationActionReceiver.ACTION_END_FAST,
+                    active.id, active.startEpochMs, targetMs
+                )
                 builder.addAction(0, context.getString(R.string.action_end_fast_early), endPi)
             }
         } else {
             val extendLabel = context.getString(R.string.action_extend_dynamic, settings.snoozeMinutes)
             if (isFasting) {
-                val endPi = actionBroadcastPi(context, 11, NotificationActionReceiver.ACTION_END_FAST)
-                val extPi = actionBroadcastPi(context, 12, NotificationActionReceiver.ACTION_EXTEND_30M)
+                val endPi = actionBroadcastPi(
+                    context, 11, NotificationActionReceiver.ACTION_END_FAST,
+                    active.id, active.startEpochMs, targetMs
+                )
+                val extPi = actionBroadcastPi(
+                    context, 12, NotificationActionReceiver.ACTION_EXTEND_30M,
+                    active.id, active.startEpochMs, targetMs
+                )
                 builder.addAction(0, context.getString(R.string.action_end_fast), endPi)
                 builder.addAction(0, extendLabel, extPi)
             } else {
-                val startPi = actionBroadcastPi(context, 13, NotificationActionReceiver.ACTION_START_FAST)
-                val extPi = actionBroadcastPi(context, 14, NotificationActionReceiver.ACTION_EXTEND_30M)
+                val startPi = actionBroadcastPi(
+                    context, 13, NotificationActionReceiver.ACTION_START_FAST,
+                    active.id, active.startEpochMs, targetMs
+                )
+                val extPi = actionBroadcastPi(
+                    context, 14, NotificationActionReceiver.ACTION_EXTEND_30M,
+                    active.id, active.startEpochMs, targetMs
+                )
                 builder.addAction(0, context.getString(R.string.action_start_fast), startPi)
                 builder.addAction(0, extendLabel, extPi)
             }
@@ -406,14 +427,15 @@ object Notifier {
         startMs: Long,
         targetMs: Long,
         cityName: String,
-        isTest: Boolean = false
-    ) {
+        isTest: Boolean = false,
+        sessionId: Long? = null
+    ): Boolean {
         ensureChannels(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
         ) {
-            return
+            return false
         }
 
         val fullScreenEnabled = when (kind) {
@@ -439,6 +461,9 @@ object Notifier {
             putExtra(TransitionAlertActivity.EXTRA_KEEP_SCREEN_SEC, settings.fullScreenKeepScreenSec)
             putExtra(TransitionAlertActivity.EXTRA_AUTO_CLOSE_MIN, settings.fullScreenAutoCloseMin)
             putExtra(TransitionAlertActivity.EXTRA_IS_TEST, isTest)
+            if (sessionId != null) {
+                putExtra(AlertScheduler.EXTRA_SESSION_ID, sessionId)
+            }
         }
         val fullScreenPi = PendingIntent.getActivity(
             context,
@@ -485,30 +510,48 @@ object Notifier {
 
         if (isCircadianAlert) {
             val openAppPi = openAppPendingIntent(context, 25)
-            val restPi = actionBroadcastPi(context, 26, NotificationActionReceiver.ACTION_MARK_REST_TODAY)
+            val restPi = actionBroadcastPi(
+                context, 26, NotificationActionReceiver.ACTION_MARK_REST_TODAY,
+                sessionId ?: -1L, startMs, targetMs
+            )
             builder.addAction(0, context.getString(R.string.action_open_app), openAppPi)
             builder.addAction(0, context.getString(R.string.action_mark_rest_today), restPi)
         } else if (kind == TransitionKind.FAST_DONE) {
-            val endPi = actionBroadcastPi(context, 21, NotificationActionReceiver.ACTION_END_FAST)
-            val extPi = actionBroadcastPi(context, 22, NotificationActionReceiver.ACTION_EXTEND_30M)
+            val endPi = actionBroadcastPi(
+                context, 21, NotificationActionReceiver.ACTION_END_FAST,
+                sessionId ?: -1L, startMs, targetMs
+            )
+            val extPi = actionBroadcastPi(
+                context, 22, NotificationActionReceiver.ACTION_EXTEND_30M,
+                sessionId ?: -1L, startMs, targetMs
+            )
             builder.addAction(0, context.getString(R.string.action_end_fast), endPi)
             builder.addAction(0, context.getString(R.string.action_extend_dynamic, settings.snoozeMinutes), extPi)
         } else {
-            val startPi = actionBroadcastPi(context, 23, NotificationActionReceiver.ACTION_START_FAST)
-            val extPi = actionBroadcastPi(context, 24, NotificationActionReceiver.ACTION_EXTEND_30M)
+            val startPi = actionBroadcastPi(
+                context, 23, NotificationActionReceiver.ACTION_START_FAST,
+                sessionId ?: -1L, startMs, targetMs
+            )
+            val extPi = actionBroadcastPi(
+                context, 24, NotificationActionReceiver.ACTION_EXTEND_30M,
+                sessionId ?: -1L, startMs, targetMs
+            )
             builder.addAction(0, context.getString(R.string.action_start_fast), startPi)
             builder.addAction(0, context.getString(R.string.action_delay_dynamic, settings.snoozeMinutes), extPi)
         }
 
-        try {
+        val posted = try {
             NotificationManagerCompat.from(context).notify(ID_TRANSITION_ALERT, builder.build())
+            true
         } catch (_: SecurityException) {
             // İzin runtime'da kaldırıldıysa yoksay
+            false
         }
 
         if (isTest) {
             runCatching { context.startActivity(alertIntent) }
         }
+        return posted
     }
 
     fun showPhaseNotification(context: Context, phase: MetabolicPhase) {
@@ -637,9 +680,19 @@ object Notifier {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-    private fun actionBroadcastPi(context: Context, requestCode: Int, action: String): PendingIntent {
+    private fun actionBroadcastPi(
+        context: Context,
+        requestCode: Int,
+        action: String,
+        sessionId: Long = -1L,
+        startMs: Long = 0L,
+        targetMs: Long = 0L
+    ): PendingIntent {
         val intent = Intent(context, NotificationActionReceiver::class.java).apply {
             this.action = action
+            putExtra(AlertScheduler.EXTRA_SESSION_ID, sessionId)
+            putExtra(TransitionAlertActivity.EXTRA_START_MS, startMs)
+            putExtra(TransitionAlertActivity.EXTRA_TARGET_MS, targetMs)
         }
         return PendingIntent.getBroadcast(
             context,

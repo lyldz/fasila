@@ -10,9 +10,9 @@ enum class PhaseGroup(
     val startHour: Int,
     val baseEndHour: Int
 ) {
-    EARLY("Erken Açlık", "İnsülin düşüşü", 0, 4),
-    FAT_BURN("Yağ Yakımı", "Glikojen azalıyor", 4, 12),
-    DEEP("Derin Fasıla", "Otofaji eşiği", 12, 16);
+    EARLY("Sindirim", "Son öğünün sindirimi", 0, 4),
+    FAT_BURN("Kan Şekeri Dengesi", "Glikojen dengeleniyor", 4, 12),
+    DEEP("Derinleşen Açlık", "Yağ yakımı ve otofaji", 12, 16);
 
     companion object {
         fun atElapsedMs(elapsedMs: Long): PhaseGroup {

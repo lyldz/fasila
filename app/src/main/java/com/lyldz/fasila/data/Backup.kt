@@ -22,6 +22,9 @@ object Backup {
 
     const val SCHEMA_VERSION = 1
     const val MAX_BACKUP_BYTES = 20 * 1024 * 1024 // 20 MB OOM koruması
+    const val MAX_SESSIONS = 50_000
+    const val MAX_REST_DAYS = 20_000
+    const val MAX_SKIP_AHEAD_MS = 7L * 86_400_000L
 
     fun exportJson(
         settings: FasilaSettings,
@@ -63,7 +66,7 @@ object Backup {
         return root.toString(2)
     }
 
-    fun importJson(raw: String): BackupPayload? {
+    fun importJson(raw: String, nowMs: Long = System.currentTimeMillis()): BackupPayload? {
         if (raw.isBlank() || raw.toByteArray(Charsets.UTF_8).size > MAX_BACKUP_BYTES) {
             return null
         }
@@ -74,9 +77,20 @@ object Backup {
             if (schema != SCHEMA_VERSION) return null
 
             val settingsObj = root.getJSONObject("settings")
-            val settings = settingsFromJson(settingsObj).sanitized()
+            // Cihaza özel alanlar (otomatik yedek klasörü/hatası, uyarı işareti, skip) yedekten gelmez.
+            val settings = settingsFromJson(settingsObj).sanitized().copy(
+                autoBackupEnabled = false,
+                autoBackupTreeUri = "",
+                lastAutoBackupOkMs = 0L,
+                lastAutoBackupAttemptMs = 0L,
+                lastAutoBackupError = "",
+                lastAlertedSessionId = -1L,
+                lastAlertedTargetMs = 0L,
+                circadianSkippedUntilMs = 0L
+            )
 
             val sessionsArr = root.getJSONArray("sessions")
+            if (sessionsArr.length() > MAX_SESSIONS) return null
             val sessions = mutableListOf<SessionEntity>()
             var activeSeen = false
             for (i in 0 until sessionsArr.length()) {
@@ -85,7 +99,9 @@ object Backup {
                 val end = if (obj.has("endEpochMs") && obj.isNull("endEpochMs")) null
                 else obj.getLong("endEpochMs")
                 if (start <= 0L || start > Long.MAX_VALUE - 168L * 3_600_000L) return null
+                if (start > nowMs) return null
                 if (end != null && end <= start) return null
+                if (end != null && end > nowMs) return null
                 if (end == null) {
                     if (activeSeen) return null
                     activeSeen = true
@@ -99,8 +115,9 @@ object Backup {
                 }
                 val mood = FastingMood.fromId(obj.optString("mood"))?.id
                 val note = obj.optString("note", "").trim().take(300).ifEmpty { null }
+                // Tamamlanma bayrağı JSON'a güvenilmeden süre/hedeften yeniden hesaplanır.
                 val completedTarget = if (end != null) {
-                    obj.optBoolean("completedTarget", (end - start) >= targetMin * 60_000L)
+                    (end - start) >= targetMin * 60_000L
                 } else false
                 val source = obj.optInt("source", SessionEntity.SOURCE_BACKUP)
                 sessions.add(
@@ -120,6 +137,7 @@ object Backup {
             }
 
             val restArr = root.getJSONArray("restDays")
+            if (restArr.length() > MAX_REST_DAYS) return null
             val restDays = mutableListOf<RestDayEntity>()
             val seenDays = mutableSetOf<Long>()
             for (i in 0 until restArr.length()) {
@@ -128,13 +146,13 @@ object Backup {
                 if (epochDay !in LocalDate.MIN.toEpochDay()..LocalDate.MAX.toEpochDay()) return null
                 if (!seenDays.add(epochDay)) return null
                 val note = obj.optString("note", "").trim().take(200).ifEmpty { null }
-                val createdAt = obj.optLong("createdAtMs", System.currentTimeMillis()).coerceAtLeast(1L)
+                val createdAt = obj.optLong("createdAtMs", nowMs).coerceAtLeast(1L)
                 restDays.add(RestDayEntity(epochDay = epochDay, note = note, createdAtMs = createdAt))
             }
 
             BackupPayload(
                 schemaVersion = schema,
-                exportedAtMs = root.optLong("exportedAtMs", System.currentTimeMillis()),
+                exportedAtMs = root.optLong("exportedAtMs", nowMs),
                 settings = settings,
                 sessions = sessions,
                 restDays = restDays
@@ -191,11 +209,9 @@ object Backup {
         put("themeModeId", s.themeModeId)
         put("showMoodAndNote", s.showMoodAndNote)
         put("autoUpdateCheck", s.autoUpdateCheck)
-        put("circadianSkippedUntilMs", s.circadianSkippedUntilMs)
         put("eatEndReminderEnabled", s.eatEndReminderEnabled)
         put("eatEndReminderMinutes", s.eatEndReminderMinutes)
-        put("autoBackupEnabled", s.autoBackupEnabled)
-        put("autoBackupTreeUri", s.autoBackupTreeUri)
+        // Cihaza özel alanlar (otomatik yedek klasörü/durumu, son uyarı işareti, skip) dışa aktarılmaz.
         put("onboarded", s.onboarded)
     }
 
@@ -226,11 +242,8 @@ object Backup {
             themeModeId = obj.optString("themeModeId", d.themeModeId),
             showMoodAndNote = obj.optBoolean("showMoodAndNote", d.showMoodAndNote),
             autoUpdateCheck = obj.optBoolean("autoUpdateCheck", d.autoUpdateCheck),
-            circadianSkippedUntilMs = obj.optLong("circadianSkippedUntilMs", d.circadianSkippedUntilMs),
             eatEndReminderEnabled = obj.optBoolean("eatEndReminderEnabled", d.eatEndReminderEnabled),
             eatEndReminderMinutes = obj.optInt("eatEndReminderMinutes", d.eatEndReminderMinutes),
-            autoBackupEnabled = obj.optBoolean("autoBackupEnabled", d.autoBackupEnabled),
-            autoBackupTreeUri = obj.optString("autoBackupTreeUri", d.autoBackupTreeUri),
             onboarded = obj.optBoolean("onboarded", true)
         )
     }

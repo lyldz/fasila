@@ -15,10 +15,24 @@ import com.lyldz.fasila.data.targetEpochMs
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.abs
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
+        FasilaApp.appScope.launch {
+            try {
+                handle(context, intent)
+            } catch (e: Exception) {
+                // Yakalanmayan istisna süreci çökertmesin; hatayı görünür kıl.
+                android.util.Log.e("FasilaReceiver", "alıcı işi başarısız", e)
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    internal suspend fun handle(context: Context, intent: Intent) {
         val action = intent.action
         val kindRaw = intent.getStringExtra(TransitionAlertActivity.EXTRA_KIND)
         val protoRaw = intent.getStringExtra(TransitionAlertActivity.EXTRA_PROTOCOL)
@@ -28,83 +42,109 @@ class AlarmReceiver : BroadcastReceiver() {
         val phaseIndex = intent.getIntExtra(AlertScheduler.EXTRA_PHASE_INDEX, -1)
         val sessionId = intent.getLongExtra(AlertScheduler.EXTRA_SESSION_ID, -1L)
 
-        FasilaApp.appScope.launch {
-            try {
-                val appCtx = context.applicationContext
-                val settingsStore = SettingsStore(appCtx)
-                val settings = settingsStore.current()
-                val dao = FasilaDatabase.get(appCtx).dao()
-                val repo = FasilaRepository(dao, settingsStore)
+        val appCtx = context.applicationContext
+        val settingsStore = SettingsStore(appCtx)
+        val settings = settingsStore.current()
+        val dao = FasilaDatabase.get(appCtx).dao()
+        val repo = FasilaRepository(dao, settingsStore)
 
-                when (action) {
-                    AlertScheduler.ACTION_TRANSITION_ALARM -> {
-                        val kind = TransitionKind.fromName(kindRaw)
-                        val nowMs = System.currentTimeMillis()
-                        val todayEpoch = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault())
-                            .toLocalDate().toEpochDay()
-                        val isRestToday = dao.isRestDay(todayEpoch)
+        when (action) {
+            AlertScheduler.ACTION_TRANSITION_ALARM -> {
+                val kind = TransitionKind.fromName(kindRaw)
+                val nowMs = System.currentTimeMillis()
+                val zone = ZoneId.systemDefault()
+                val activeBefore = dao.getActiveSession()
+                // Y-05: Uyarıyı göstermeden önce alarmın hâlâ aynı aktif oturuma ve hedefe ait
+                // olduğunu doğrula. Bayat/hayalet alarmda uyarı gösterilmez, yalnızca yüzeyler tazelenir.
+                val sessionMatches = sessionId <= 0L || activeBefore?.id == sessionId
+                val expectedTargetMs = activeBefore?.targetEpochMs(settings, zone)
+                val targetMatches = activeBefore != null &&
+                    targetMs > 0L &&
+                    expectedTargetMs != null &&
+                    abs(expectedTargetMs - targetMs) <= 2_000L
+                if (!sessionMatches || !targetMatches) {
+                    if (settings.protocol.isCircadian) {
+                        repo.syncCircadianState(nowMs, zone)
+                    }
+                    FasilaApp.syncSystemSurfacesNow(appCtx)
+                    return
+                }
 
-                        if (settings.protocol.isCircadian) {
-                            repo.syncCircadianState(nowMs)
-                        }
-                        val skipSunsetOnRest = settings.protocol.isCircadian &&
-                            isRestToday &&
-                            kind == TransitionKind.CIRCADIAN_SUNSET
+                // Doğrulama sync'ten önce yapıldı; şimdi sirkadiyen geçişi işle, sonra göster.
+                if (settings.protocol.isCircadian) {
+                    repo.syncCircadianState(nowMs, zone)
+                }
+                val currentSettings = settingsStore.current()
+                val todayEpoch = Instant.ofEpochMilli(nowMs).atZone(zone)
+                    .toLocalDate().toEpochDay()
+                val isRestToday = dao.isRestDay(todayEpoch)
+                val skipSunsetOnRest = currentSettings.protocol.isCircadian &&
+                    isRestToday &&
+                    kind == TransitionKind.CIRCADIAN_SUNSET
+                val skipFastingAlert = currentSettings.protocol.isCircadian &&
+                    kind == TransitionKind.FAST_DONE &&
+                    nowMs < currentSettings.circadianSkippedUntilMs
 
-                        if (!skipSunsetOnRest) {
-                            Notifier.showTransitionAlert(
-                                context = appCtx,
-                                settings = settingsStore.current(),
-                                kind = kind,
-                                protocolId = FastingProtocol.fromId(protoRaw).id,
-                                startMs = startMs.takeIf { it > 0L } ?: nowMs,
-                                targetMs = targetMs.takeIf { it > 0L } ?: nowMs,
-                                cityName = city ?: settings.cityName
-                            )
-                        }
-                        FasilaApp.syncSystemSurfacesNow(appCtx)
-                    }
-                    AlertScheduler.ACTION_PHASE_ALARM -> {
-                        val active = dao.getActiveSession()
-                        if (settings.phaseNotificationsEnabled && active != null &&
-                            active.id == sessionId && active.startEpochMs == startMs &&
-                            active.phaseType == SessionKind.FASTING.name
-                        ) {
-                            val phase = MetabolicPhase.atElapsedMs(System.currentTimeMillis() - startMs)
-                            if (phase.index == phaseIndex) {
-                                Notifier.showPhaseNotification(appCtx, phase)
-                            }
-                        }
-                        FasilaApp.syncSystemSurfacesNow(appCtx)
-                    }
-                    AlertScheduler.ACTION_EAT_REMINDER -> {
-                        val nowMs = System.currentTimeMillis()
-                        if (settings.protocol.isCircadian) {
-                            repo.syncCircadianState(nowMs)
-                        }
-                        val currentSettings = settingsStore.current()
-                        val active = dao.getActiveSession()
-                        val targetMs = intent.getLongExtra(AlertScheduler.EXTRA_EAT_REMINDER_TARGET_MS, 0L)
-                        val zone = ZoneId.systemDefault()
-                        if (currentSettings.eatEndReminderEnabled &&
-                            active != null &&
-                            active.phaseType == SessionKind.EATING.name &&
-                            targetMs > nowMs &&
-                            active.targetEpochMs(currentSettings, zone) == targetMs
-                        ) {
-                            Notifier.showEatEndReminder(appCtx, currentSettings)
-                        }
-                        FasilaApp.syncSystemSurfacesNow(appCtx)
-                    }
-                    AlertScheduler.ACTION_LIVE_TICK -> {
-                        FasilaApp.syncSystemSurfacesNow(appCtx)
+                var shown = false
+                if (!skipSunsetOnRest && !skipFastingAlert) {
+                    shown = Notifier.showTransitionAlert(
+                        context = appCtx,
+                        settings = currentSettings,
+                        kind = kind,
+                        protocolId = FastingProtocol.fromId(protoRaw).id,
+                        startMs = startMs.takeIf { it > 0L } ?: nowMs,
+                        targetMs = targetMs.takeIf { it > 0L } ?: nowMs,
+                        cityName = city ?: currentSettings.cityName,
+                        sessionId = activeBefore?.id
+                    )
+                }
+                // Y-06: Normal alarm da uyarıyı gösterdiyse işaretle; tekrarlı kaçırılan uyarı çıkmaz.
+                // CIRCADIAN_SUNSET (yeme oturumu) işaretlemeyi ezmez; aksi hâlde aynı receiver'ın
+                // sonundaki maybeShowMissedAlert sabah orucu (FAST_DONE) için tekrar uyarı gösterir.
+                if (shown && kind != TransitionKind.CIRCADIAN_SUNSET) {
+                    settingsStore.update {
+                        it.copy(
+                            lastAlertedSessionId = activeBefore.id,
+                            lastAlertedTargetMs = targetMs
+                        )
                     }
                 }
-            } catch (e: Exception) {
-                // Yakalanmayan istisna süreci çökertmesin; hatayı görünür kıl.
-                android.util.Log.e("FasilaReceiver", "alıcı işi başarısız", e)
-            } finally {
-                pending.finish()
+                FasilaApp.syncSystemSurfacesNow(appCtx)
+            }
+            AlertScheduler.ACTION_PHASE_ALARM -> {
+                val active = dao.getActiveSession()
+                if (settings.phaseNotificationsEnabled && active != null &&
+                    active.id == sessionId && active.startEpochMs == startMs &&
+                    active.phaseType == SessionKind.FASTING.name
+                ) {
+                    val phase = MetabolicPhase.atElapsedMs(System.currentTimeMillis() - startMs)
+                    if (phase.index == phaseIndex) {
+                        Notifier.showPhaseNotification(appCtx, phase)
+                    }
+                }
+                FasilaApp.syncSystemSurfacesNow(appCtx)
+            }
+            AlertScheduler.ACTION_EAT_REMINDER -> {
+                val nowMs = System.currentTimeMillis()
+                if (settings.protocol.isCircadian) {
+                    repo.syncCircadianState(nowMs)
+                }
+                val currentSettings = settingsStore.current()
+                val active = dao.getActiveSession()
+                val reminderTargetMs = intent.getLongExtra(AlertScheduler.EXTRA_EAT_REMINDER_TARGET_MS, 0L)
+                val zone = ZoneId.systemDefault()
+                if (currentSettings.eatEndReminderEnabled &&
+                    active != null &&
+                    active.phaseType == SessionKind.EATING.name &&
+                    reminderTargetMs > nowMs &&
+                    active.targetEpochMs(currentSettings, zone) == reminderTargetMs
+                ) {
+                    Notifier.showEatEndReminder(appCtx, currentSettings)
+                }
+                FasilaApp.syncSystemSurfacesNow(appCtx)
+            }
+            AlertScheduler.ACTION_LIVE_TICK -> {
+                FasilaApp.syncSystemSurfacesNow(appCtx)
             }
         }
     }
@@ -115,40 +155,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         if (action !in ALLOWED_ACTIONS) return
         val pending = goAsync()
-
         FasilaApp.appScope.launch {
             try {
-                val appCtx = context.applicationContext
-                val settingsStore = SettingsStore(appCtx)
-                val settings = settingsStore.current()
-                val repo = FasilaRepository(FasilaDatabase.get(appCtx).dao(), settingsStore)
-                when (action) {
-                    ACTION_END_FAST -> {
-                        repo.endActiveFast(System.currentTimeMillis(), null, null, SessionEntity.SOURCE_NOTIFICATION)
-                        Notifier.cancelTransitionAlert(appCtx)
-                    }
-                    ACTION_START_FAST -> {
-                        if (!settings.protocol.isCircadian) {
-                            repo.startFast(System.currentTimeMillis(), SessionEntity.SOURCE_NOTIFICATION)
-                        }
-                        Notifier.cancelTransitionAlert(appCtx)
-                    }
-                    ACTION_EXTEND_30M -> {
-                        if (!settings.protocol.isCircadian) {
-                            repo.extendActiveTarget(settings.snoozeMinutes)
-                        }
-                        Notifier.cancelTransitionAlert(appCtx)
-                    }
-                    ACTION_MARK_REST_TODAY -> {
-                        val todayEpoch = Instant.ofEpochMilli(System.currentTimeMillis())
-                            .atZone(ZoneId.systemDefault())
-                            .toLocalDate()
-                            .toEpochDay()
-                        repo.toggleRestDay(todayEpoch, isRest = true)
-                        Notifier.cancelTransitionAlert(appCtx)
-                    }
-                }
-                FasilaApp.syncSystemSurfacesNow(appCtx)
+                handle(context, intent)
             } catch (e: Exception) {
                 // Yakalanmayan istisna süreci çökertmesin; hatayı görünür kıl.
                 android.util.Log.e("FasilaReceiver", "alıcı işi başarısız", e)
@@ -156,6 +165,82 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 pending.finish()
             }
         }
+    }
+
+    internal suspend fun handle(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        if (action !in ALLOWED_ACTIONS) return
+        val sessionId = intent.getLongExtra(AlertScheduler.EXTRA_SESSION_ID, 0L)
+        val targetMs = intent.getLongExtra(TransitionAlertActivity.EXTRA_TARGET_MS, 0L)
+
+        val appCtx = context.applicationContext
+        val settingsStore = SettingsStore(appCtx)
+        val settings = settingsStore.current()
+        val dao = FasilaDatabase.get(appCtx).dao()
+        val repo = FasilaRepository(dao, settingsStore)
+        val active = dao.getActiveSession()
+        val zone = ZoneId.systemDefault()
+        when (action) {
+            ACTION_END_FAST -> {
+                // Y-05: Bayat aksiyon yeni/başka oturumu bitirmemeli; yalnızca eşleşen aktif oruç.
+                if (active != null &&
+                    active.phaseType == SessionKind.FASTING.name &&
+                    sessionMatches(active, sessionId, targetMs, settings, zone)
+                ) {
+                    repo.endActiveFast(
+                        System.currentTimeMillis(), null, null, SessionEntity.SOURCE_NOTIFICATION
+                    )
+                }
+            }
+            ACTION_START_FAST -> {
+                // Y-02: Aktif oturum sirkadiyen-dışı ise (ayarlar sirkadiyen olsa bile) başlatmaya izin ver.
+                val allowed = when {
+                    sessionId > 0L ->
+                        active != null &&
+                            active.id == sessionId &&
+                            !FastingProtocol.fromId(active.protocolId).isCircadian
+                    targetMs > 0L -> if (active != null) {
+                        sessionMatches(active, sessionId, targetMs, settings, zone) &&
+                            !FastingProtocol.fromId(active.protocolId).isCircadian
+                    } else {
+                        !settings.protocol.isCircadian
+                    }
+                    else -> if (active != null) {
+                        !FastingProtocol.fromId(active.protocolId).isCircadian
+                    } else {
+                        !settings.protocol.isCircadian
+                    }
+                }
+                if (allowed) {
+                    repo.startFast(System.currentTimeMillis(), SessionEntity.SOURCE_NOTIFICATION)
+                }
+            }
+            ACTION_EXTEND_30M -> {
+                // Y-02: Yalnızca eşleşen ve sirkadiyen-dışı aktif oturumun hedefi uzatılır.
+                if (active != null &&
+                    sessionMatches(active, sessionId, targetMs, settings, zone) &&
+                    !FastingProtocol.fromId(active.protocolId).isCircadian
+                ) {
+                    repo.extendActiveTarget(settings.snoozeMinutes)
+                }
+            }
+            ACTION_MARK_REST_TODAY -> {
+                // Sirkadiyen gün batımından sonra sync yeni FASTING oturumu açmış olabilir; bu yüzden
+                // oturum kimliği değişse bile başlangıç = alarm hedefi eşleşmesi kabul edilir.
+                val mismatch = sessionId > 0L &&
+                    active?.id != sessionId &&
+                    active?.startEpochMs != targetMs
+                if (!mismatch) {
+                    val todayEpoch = Instant.ofEpochMilli(System.currentTimeMillis())
+                        .atZone(ZoneId.systemDefault())
+                        .toLocalDate()
+                        .toEpochDay()
+                    repo.toggleRestDay(todayEpoch, isRest = true)
+                }
+            }
+        }
+        Notifier.cancelTransitionAlert(appCtx)
+        FasilaApp.syncSystemSurfacesNow(appCtx)
     }
 
     companion object {
@@ -170,6 +255,23 @@ class NotificationActionReceiver : BroadcastReceiver() {
             ACTION_EXTEND_30M,
             ACTION_MARK_REST_TODAY
         )
+
+        /**
+         * Aksiyon intent'inin hâlâ aynı oturuma/hedefe ait olduğunu doğrular. Yeni intent'ler
+         * `sessionId > 0` taşır; eski intent'lerde `sessionId = 0` olup `targetMs > 0` ise hedef
+         * eşleşmesine bakılır; ikisi de yoksa eski davranış korunur.
+         */
+        private fun sessionMatches(
+            active: SessionEntity,
+            sessionId: Long,
+            targetMs: Long,
+            settings: com.lyldz.fasila.data.FasilaSettings,
+            zone: ZoneId
+        ): Boolean = when {
+            sessionId > 0L -> active.id == sessionId
+            targetMs > 0L -> abs(active.targetEpochMs(settings, zone) - targetMs) <= 2_000L
+            else -> true
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="app_window_bg">#FF090504</color>
     <color name="notif_copper">#FFE8845A</color>
     <color name="notif_indigo">#FF9DBFA4</color>
     <color name="notif_track">#FF3A2A22</color>

@@ -67,11 +67,22 @@ data class FasilaSettings(
     val autoUpdateCheck: Boolean = true,
     val lastUpdateCheckMs: Long = 0L,
     val circadianSkippedUntilMs: Long = 0L,
+    /** Normal bitişten sonra "Geri Al" ile yeniden açılan sirkadiyen oruç; sync bunu tekrar kapatmaz. Cihaza özel. */
+    val circadianReopenedSessionId: Long = -1L,
     val eatEndReminderEnabled: Boolean = false,
     val eatEndReminderMinutes: Int = 30,
     val autoBackupEnabled: Boolean = false,
     val autoBackupTreeUri: String = "",
     val lastAutoBackupFastEndMs: Long = 0L,
+    /** Son başarılı otomatik yedek anı. Cihaza özel; yedeğe yazılmaz. */
+    val lastAutoBackupOkMs: Long = 0L,
+    /** Son otomatik yedek deneme anı (başarılı ya da başarısız). Cihaza özel. */
+    val lastAutoBackupAttemptMs: Long = 0L,
+    /** "" (yok), "permission" veya "write". Cihaza özel. */
+    val lastAutoBackupError: String = "",
+    /** En son geçiş uyarısı gösterilen oturum ve hedef; tekrar uyarıyı önler. Cihaza özel. */
+    val lastAlertedSessionId: Long = -1L,
+    val lastAlertedTargetMs: Long = 0L,
     val onboarded: Boolean = false
 ) {
     val protocol: FastingProtocol get() = FastingProtocol.fromId(protocolId)
@@ -88,6 +99,11 @@ data class FasilaSettings(
         val safeLon = if (longitude.isFinite()) longitude.coerceIn(-180.0, 180.0) else TurkeyCities.defaultCity.longitude
         val safeCity = cityName.trim().take(64).ifBlank { TurkeyCities.defaultCity.name }
         val safeTreeUri = autoBackupTreeUri.trim().take(2048)
+        val safeBackupError = when (lastAutoBackupError.trim()) {
+            "permission" -> "permission"
+            "write" -> "write"
+            else -> ""
+        }
         return copy(
             protocolId = validProtocol,
             customFastHours = customFastHours.coerceIn(1, 168),
@@ -105,10 +121,16 @@ data class FasilaSettings(
             themeModeId = validTheme,
             lastUpdateCheckMs = lastUpdateCheckMs.coerceAtLeast(0L),
             circadianSkippedUntilMs = circadianSkippedUntilMs.coerceAtLeast(0L),
+            circadianReopenedSessionId = circadianReopenedSessionId.coerceAtLeast(-1L),
             eatEndReminderMinutes = if (eatEndReminderMinutes in setOf(15, 30, 60)) eatEndReminderMinutes else 30,
             autoBackupTreeUri = safeTreeUri,
             autoBackupEnabled = autoBackupEnabled && safeTreeUri.isNotBlank(),
-            lastAutoBackupFastEndMs = lastAutoBackupFastEndMs.coerceAtLeast(0L)
+            lastAutoBackupFastEndMs = lastAutoBackupFastEndMs.coerceAtLeast(0L),
+            lastAutoBackupOkMs = lastAutoBackupOkMs.coerceAtLeast(0L),
+            lastAutoBackupAttemptMs = lastAutoBackupAttemptMs.coerceAtLeast(0L),
+            lastAutoBackupError = safeBackupError,
+            lastAlertedSessionId = lastAlertedSessionId.coerceAtLeast(-1L),
+            lastAlertedTargetMs = lastAlertedTargetMs.coerceAtLeast(0L)
         )
     }
 }
@@ -144,11 +166,17 @@ class SettingsStore(private val context: Context) {
         val AUTO_UPDATE_CHECK = booleanPreferencesKey("auto_update_check")
         val LAST_UPDATE_CHECK_MS = longPreferencesKey("last_update_check_ms")
         val CIRCADIAN_SKIPPED_UNTIL_MS = longPreferencesKey("circadian_skipped_until_ms")
+        val CIRCADIAN_REOPENED_SESSION_ID = longPreferencesKey("circadian_reopened_session_id")
         val EAT_END_REMINDER = booleanPreferencesKey("eat_end_reminder")
         val EAT_END_REMINDER_MINUTES = intPreferencesKey("eat_end_reminder_minutes")
         val AUTO_BACKUP_ENABLED = booleanPreferencesKey("auto_backup_enabled")
         val AUTO_BACKUP_TREE_URI = stringPreferencesKey("auto_backup_tree_uri")
         val LAST_AUTO_BACKUP_FAST_END_MS = longPreferencesKey("last_auto_backup_fast_end_ms")
+        val LAST_AUTO_BACKUP_OK_MS = longPreferencesKey("last_auto_backup_ok_ms")
+        val LAST_AUTO_BACKUP_ATTEMPT_MS = longPreferencesKey("last_auto_backup_attempt_ms")
+        val LAST_AUTO_BACKUP_ERROR = stringPreferencesKey("last_auto_backup_error")
+        val LAST_ALERTED_SESSION_ID = longPreferencesKey("last_alerted_session_id")
+        val LAST_ALERTED_TARGET_MS = longPreferencesKey("last_alerted_target_ms")
         val ONBOARDED = booleanPreferencesKey("onboarded")
     }
 
@@ -160,8 +188,16 @@ class SettingsStore(private val context: Context) {
 
     suspend fun update(transform: (FasilaSettings) -> FasilaSettings) {
         context.fasilaDataStore.edit { prefs ->
-            val next = transform(fromPreferences(prefs)).sanitized()
-            writePreferences(prefs, next)
+            val current = fromPreferences(prefs)
+            var next = transform(current)
+            // Klasör değişince veya otomatik yedek yeniden açılınca eski hata/backoff temizlenir.
+            if (next.autoBackupTreeUri != current.autoBackupTreeUri ||
+                (!current.autoBackupEnabled && next.autoBackupEnabled)
+            ) {
+                next = next.copy(lastAutoBackupError = "", lastAutoBackupAttemptMs = 0L)
+            }
+            val clean = next.sanitized()
+            writePreferences(prefs, clean)
         }
     }
 
@@ -209,11 +245,17 @@ class SettingsStore(private val context: Context) {
             autoUpdateCheck = prefs[Keys.AUTO_UPDATE_CHECK] ?: defaults.autoUpdateCheck,
             lastUpdateCheckMs = prefs[Keys.LAST_UPDATE_CHECK_MS] ?: defaults.lastUpdateCheckMs,
             circadianSkippedUntilMs = prefs[Keys.CIRCADIAN_SKIPPED_UNTIL_MS] ?: defaults.circadianSkippedUntilMs,
+            circadianReopenedSessionId = prefs[Keys.CIRCADIAN_REOPENED_SESSION_ID] ?: defaults.circadianReopenedSessionId,
             eatEndReminderEnabled = prefs[Keys.EAT_END_REMINDER] ?: defaults.eatEndReminderEnabled,
             eatEndReminderMinutes = prefs[Keys.EAT_END_REMINDER_MINUTES] ?: defaults.eatEndReminderMinutes,
             autoBackupEnabled = prefs[Keys.AUTO_BACKUP_ENABLED] ?: defaults.autoBackupEnabled,
             autoBackupTreeUri = prefs[Keys.AUTO_BACKUP_TREE_URI] ?: defaults.autoBackupTreeUri,
             lastAutoBackupFastEndMs = prefs[Keys.LAST_AUTO_BACKUP_FAST_END_MS] ?: defaults.lastAutoBackupFastEndMs,
+            lastAutoBackupOkMs = prefs[Keys.LAST_AUTO_BACKUP_OK_MS] ?: defaults.lastAutoBackupOkMs,
+            lastAutoBackupAttemptMs = prefs[Keys.LAST_AUTO_BACKUP_ATTEMPT_MS] ?: defaults.lastAutoBackupAttemptMs,
+            lastAutoBackupError = prefs[Keys.LAST_AUTO_BACKUP_ERROR] ?: defaults.lastAutoBackupError,
+            lastAlertedSessionId = prefs[Keys.LAST_ALERTED_SESSION_ID] ?: defaults.lastAlertedSessionId,
+            lastAlertedTargetMs = prefs[Keys.LAST_ALERTED_TARGET_MS] ?: defaults.lastAlertedTargetMs,
             onboarded = prefs[Keys.ONBOARDED] ?: defaults.onboarded
         ).sanitized()
     }
@@ -245,11 +287,17 @@ class SettingsStore(private val context: Context) {
         prefs[Keys.AUTO_UPDATE_CHECK] = s.autoUpdateCheck
         prefs[Keys.LAST_UPDATE_CHECK_MS] = s.lastUpdateCheckMs
         prefs[Keys.CIRCADIAN_SKIPPED_UNTIL_MS] = s.circadianSkippedUntilMs
+        prefs[Keys.CIRCADIAN_REOPENED_SESSION_ID] = s.circadianReopenedSessionId
         prefs[Keys.EAT_END_REMINDER] = s.eatEndReminderEnabled
         prefs[Keys.EAT_END_REMINDER_MINUTES] = s.eatEndReminderMinutes
         prefs[Keys.AUTO_BACKUP_ENABLED] = s.autoBackupEnabled
         prefs[Keys.AUTO_BACKUP_TREE_URI] = s.autoBackupTreeUri
         prefs[Keys.LAST_AUTO_BACKUP_FAST_END_MS] = s.lastAutoBackupFastEndMs
+        prefs[Keys.LAST_AUTO_BACKUP_OK_MS] = s.lastAutoBackupOkMs
+        prefs[Keys.LAST_AUTO_BACKUP_ATTEMPT_MS] = s.lastAutoBackupAttemptMs
+        prefs[Keys.LAST_AUTO_BACKUP_ERROR] = s.lastAutoBackupError
+        prefs[Keys.LAST_ALERTED_SESSION_ID] = s.lastAlertedSessionId
+        prefs[Keys.LAST_ALERTED_TARGET_MS] = s.lastAlertedTargetMs
         prefs[Keys.ONBOARDED] = s.onboarded
     }
 }

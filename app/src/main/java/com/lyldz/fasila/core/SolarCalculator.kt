@@ -25,6 +25,12 @@ data class CircadianSchedule(
     val todaySunsetMs: Long
 )
 
+/** [startEpochMs, endEpochMs] aralığındaki tek bir gece orucu penceresi (gün batımı -> ertesi gün doğuşu). */
+data class FastingWindow(
+    val startEpochMs: Long,
+    val endEpochMs: Long
+)
+
 enum class TwilightKind(val zenithDeg: Double) {
     CIVIL(96.0),
     NAUTICAL(102.0),
@@ -152,43 +158,118 @@ object SolarCalculator {
     }
 
     /**
-     * Bir oruç oturumu başladığında hedef bitiş anını (ertesi gün doğumu + ofset) verir.
+     * Bir oruç oturumu başladığında hedef bitiş anını verir. [scheduleAt] ile aynı ham güneş
+     * penceresini kullanır: başlangıç oruç penceresindeyse o pencerenin bitişi; yeme
+     * penceresindeyse sıradaki gece penceresinin bitişi (ertesi gün doğuşu + ofset).
+     * Yapay 8 saat tabanı yoktur; yalnızca pencerenin en az 1 dakika olması garanti edilir.
      */
     fun nextFastingTargetMs(
         startEpochMs: Long,
         latitude: Double,
         longitude: Double,
         zoneId: ZoneId,
-        sunriseOffsetMin: Int = 0
+        sunriseOffsetMin: Int = 0,
+        sunsetOffsetMin: Int = 0
     ): Long {
-        val startDate = Instant.ofEpochMilli(startEpochMs).atZone(zoneId).toLocalDate()
-        val sunriseOffMs = sunriseOffsetMin.coerceIn(-120, 120) * 60_000L
-        val todaySunrise = calculate(startDate, latitude, longitude, zoneId).sunriseEpochMs + sunriseOffMs
-        if (todaySunrise > startEpochMs + 60 * 60_000L) {
-            return todaySunrise
+        val schedule = scheduleAt(
+            nowEpochMs = startEpochMs,
+            latitude = latitude,
+            longitude = longitude,
+            zoneId = zoneId,
+            sunsetOffsetMin = sunsetOffsetMin,
+            sunriseOffsetMin = sunriseOffsetMin
+        )
+        if (schedule.isCurrentlyFastingWindow) return schedule.windowEndMs
+        var cursor = schedule.windowEndMs
+        repeat(3) {
+            val next = scheduleAt(
+                nowEpochMs = cursor + 1L,
+                latitude = latitude,
+                longitude = longitude,
+                zoneId = zoneId,
+                sunsetOffsetMin = sunsetOffsetMin,
+                sunriseOffsetMin = sunriseOffsetMin
+            )
+            if (next.isCurrentlyFastingWindow) return next.windowEndMs
+            cursor = next.windowEndMs
         }
-        val tomorrowSunrise = calculate(startDate.plusDays(1), latitude, longitude, zoneId).sunriseEpochMs + sunriseOffMs
-        return tomorrowSunrise.coerceAtLeast(startEpochMs + 8 * 3_600_000L)
+        return cursor
     }
 
     /**
-     * Bir yeme penceresi başladığında hedef bitiş anını (gün batımı + ofset) verir.
+     * Bir yeme penceresi başladığında hedef bitiş anını verir. [scheduleAt] ile aynı ham güneş
+     * penceresini kullanır: başlangıç yeme penceresindeyse o pencerenin bitişi; oruç
+     * penceresindeyse sıradaki yeme penceresinin bitişi (gün batımı + ofset).
+     * Yapay 6 saat tabanı yoktur; yalnızca pencerenin en az 1 dakika olması garanti edilir.
      */
     fun nextEatingTargetMs(
         startEpochMs: Long,
         latitude: Double,
         longitude: Double,
         zoneId: ZoneId,
-        sunsetOffsetMin: Int = 0
+        sunsetOffsetMin: Int = 0,
+        sunriseOffsetMin: Int = 0
     ): Long {
-        val startDate = Instant.ofEpochMilli(startEpochMs).atZone(zoneId).toLocalDate()
-        val sunsetOffMs = sunsetOffsetMin.coerceIn(-120, 120) * 60_000L
-        val todaySunset = calculate(startDate, latitude, longitude, zoneId).sunsetEpochMs + sunsetOffMs
-        if (todaySunset > startEpochMs + 60 * 60_000L) {
-            return todaySunset
+        val schedule = scheduleAt(
+            nowEpochMs = startEpochMs,
+            latitude = latitude,
+            longitude = longitude,
+            zoneId = zoneId,
+            sunsetOffsetMin = sunsetOffsetMin,
+            sunriseOffsetMin = sunriseOffsetMin
+        )
+        if (!schedule.isCurrentlyFastingWindow) return schedule.windowEndMs
+        var cursor = schedule.windowEndMs
+        repeat(3) {
+            val next = scheduleAt(
+                nowEpochMs = cursor + 1L,
+                latitude = latitude,
+                longitude = longitude,
+                zoneId = zoneId,
+                sunsetOffsetMin = sunsetOffsetMin,
+                sunriseOffsetMin = sunriseOffsetMin
+            )
+            if (!next.isCurrentlyFastingWindow) return next.windowEndMs
+            cursor = next.windowEndMs
         }
-        val tomorrowSunset = calculate(startDate.plusDays(1), latitude, longitude, zoneId).sunsetEpochMs + sunsetOffMs
-        return tomorrowSunset.coerceAtLeast(startEpochMs + 6 * 3_600_000L)
+        return cursor
+    }
+
+    /**
+     * [fromMs, toMs] aralığında tamamen kalan gece orucu pencereleri ([gün batımı D, gün doğuşu D+1]).
+     * `fromMs <= başlangıç` ve `bitiş <= toMs` koşullarını sağlar; kronolojiktir. Gecikmiş
+     * sirkadiyen geçişlerde yalnızca son 7 gün ve en fazla [maxWindows] pencere döndürülür.
+     */
+    fun fastingWindowsBetween(
+        fromMs: Long,
+        toMs: Long,
+        latitude: Double,
+        longitude: Double,
+        zoneId: ZoneId,
+        sunsetOffsetMin: Int = 0,
+        sunriseOffsetMin: Int = 0,
+        maxWindows: Int = 8
+    ): List<FastingWindow> {
+        if (toMs <= fromMs || maxWindows <= 0) return emptyList()
+        val sunsetOffMs = sunsetOffsetMin.coerceIn(-120, 120) * 60_000L
+        val sunriseOffMs = sunriseOffsetMin.coerceIn(-120, 120) * 60_000L
+        val sevenDaysMs = 7L * 86_400_000L
+        val earliestStart = maxOf(fromMs, toMs - sevenDaysMs)
+        val firstDate = Instant.ofEpochMilli(earliestStart).atZone(zoneId).toLocalDate().minusDays(1)
+        val lastDate = Instant.ofEpochMilli(toMs).atZone(zoneId).toLocalDate()
+        val windows = mutableListOf<FastingWindow>()
+        var date = firstDate
+        while (!date.isAfter(lastDate)) {
+            val sunset = calculate(date, latitude, longitude, zoneId).sunsetEpochMs + sunsetOffMs
+            val nextSunrise = calculate(date.plusDays(1), latitude, longitude, zoneId).sunriseEpochMs + sunriseOffMs
+            val start = sunset
+            val end = nextSunrise.coerceAtLeast(start + 60_000L)
+            if (start >= fromMs && start >= earliestStart && end <= toMs) {
+                windows.add(FastingWindow(start, end))
+            }
+            date = date.plusDays(1)
+        }
+        return windows.sortedBy { it.startEpochMs }.takeLast(maxWindows)
     }
 
     private data class SunPos(val declRad: Double, val eqOfTimeMin: Double)

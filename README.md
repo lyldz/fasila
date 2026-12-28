@@ -20,11 +20,7 @@
 
 - **Kimin için?** Klasik protokollerle (16:8, OMAD vb.) ya da gün batımı–gün doğumu ritmine dayalı **sirkadiyen** orucla ilgilenen, verisini cihazında tutmak isteyen kullanıcılar.
 - **Hangi sorunu çözer?** Zaman geçişlerini kaçırmadan (tam ekran uyarı, canlı bildirim, widget, Hızlı Ayarlar kutucuğu) oruç süresini, metabolik evreleri ve düzenliliği tek yerden izlemenizi sağlar.
-- **Mahremiyet:** Oruç geçmişi cihazdaki Room veritabanında, ayarlar ve konum DataStore'da saklanır. Bu veriler Android'in otomatik yedeği ve cihaz aktarımı dışında tutulur. Yeni cihaza taşımak için Ayarlar'dan JSON yedeği alın.
-
-### Ekran Görüntüleri
-
-<!-- Ekran görüntüsü buraya eklenecek -->
+- **Mahremiyet:** Oruç geçmişi cihazdaki Room veritabanında, ayarlar ve konum DataStore'da saklanır. Bu veriler Android'in otomatik yedeği ve cihaz aktarımı dışında tutulur. Yeni cihaza taşımak için Ayarlar'dan JSON yedeği alın (yedek konum, not ve ruh halini okunabilir JSON olarak içerir; güvenli bir klasör seçin). Uygulama çekirdeği çevrimdışıdır; yalnızca güncelleme denetimi/indirmesi GitHub'a, yerel ilçe listesi eşleşmezse (ör. yurt dışı) koordinat telefonun adres servisine (Geocoder) gider.
 
 > **Uyarı:** Fasıla tıbbi tanı veya tedavi aracı değildir. Kronik rahatsızlığınız, gebeliğiniz veya düzenli ilacınız varsa aralıklı oruç öncesi hekiminize danışın.
 
@@ -45,12 +41,12 @@
 
 ### Protokoller
 - `12:12`, `14:10`, `16:8`, `18:6`, `20:4`, `OMAD (23:1)`, `36 Saat`, `5:2 (24s)` ve **özel** oruç/yeme süresi.
-- **Sirkadiyen mod:** Gün batımında başlayıp gün doğumunda biten oruç. Güneş saatleri cihaz içinde astronomik hesapla bulunur; konum GPS ile ya da il seçimiyle (81 il listesi) belirlenir, gün batımı/doğumu için ±120 dakikaya kadar kaydırma ofseti verilebilir.
-- Faz çekmecesinde sirkadiyen **7 günlük pencere**: gün batımı, gün doğumu ve gece orucu süresi.
-- Aktif oruç sürerken protokol değiştirildiğinde mevcut hedefe mi yoksa sonraki oruca mı uygulanacağı sorulur.
+- **Sirkadiyen mod:** Gün batımında başlayıp gün doğumunda biten oruç. Güneş saatleri cihaz içinde astronomik hesapla bulunur; konum GPS ile (gömülü 974 ilçe merkezinden il/ilçe etiketi, çevrimdışı; GeoNames CC BY 4.0) ya da il seçimiyle (81 il) belirlenir, gün batımı/doğumu için ±120 dakikaya kadar kaydırma ofseti verilebilir.
+- Faz çekmecesinde sirkadiyen **7 günlük pencere**: gün batımı, ertesi gün doğuşu ve gece orucu süresi.
+- Aktif oruç sürerken protokol değiştirildiğinde mevcut hedefe mi yoksa sonraki oruca mı uygulanacağı sorulur (özel protokol dâhil).
 
 ### Gerçek Hayata Uyum
-- Başlangıç saatini sonradan düzeltme ve geçmiş güne manuel kayıt ekleme.
+- Başlangıç saatini sonradan düzeltme ve geçmiş güne manuel kayıt ekleme; manuel kaydın hedefi girilen süreden değil seçilen protokolden hesaplanır. Geçmiş kaydı düzenlenirken başlangıç saati, süre (dakika hassasiyetinde), protokol, ruh hali ve not değiştirilebilir; gelecek tarihli kayıt oluşturulamaz.
 - Seri kuralı seçimi: `%100`, `%80` veya `En az 12s`.
 - Seriyi bozmayan **Mola Günü**.
 - Oruç kaydına isteğe bağlı ruh hali ve not (ayarlardan gizlenebilir).
@@ -58,6 +54,7 @@
 ### Geçmiş ve İstatistik
 - Aktif seri, en uzun seri, haftalık ortalama ve toplam tamamlanan oruç sayısı.
 - Aylık ısı haritası takvimi (tamamlandı / kısmi / mola günü).
+- Sirkadiyen erken bitirilen oruçta ana ekran "BUGÜN ATLANDI" durumunu ve devam saatini gösterir; mola günü işaretleme aktif orucu silecekse önce onay ister.
 
 ### Sistem Entegrasyonu
 - Oruç/yeme geçişlerinde **tam ekran uyarı** (`FullScreenIntent`; kilit ekranında gösterilebilir) ve gecikmeli erteleme eylemi (varsayılan 30 dk, ayarlanabilir).
@@ -116,7 +113,7 @@ fasila/
 │       ├── main/res/     # Vektör ikonlar, tema renkleri, metinler
 │       └── test/         # Birim ve duman testleri
 ├── gradle/libs.versions.toml   # Sürüm kataloğu
-└── .github/workflows/          # ci.yml, release.yml
+└── .github/workflows/          # ci.yml, release.yml, copilot-ata.yml
 ```
 
 ---
@@ -146,7 +143,7 @@ cd fasila
 ./gradlew assembleDebug
 # Çıktı: app/build/outputs/apk/debug/app-debug.apk
 
-# Birim testleri ve lint (CI ile aynı)
+# Birim testleri ve lint (CI bu adımlara assembleDebug/assembleRelease'i de ekler)
 ./gradlew testDebugUnitTest lintDebug
 ```
 
@@ -174,25 +171,25 @@ Yerel `assembleRelease` komutu anahtar verilmeden imzasız APK üretebilir. GitH
 ./gradlew assembleRelease
 ```
 
-> Docker kurulumu bulunmamaktadır; proje yalnızca bir Android uygulamasıdır.
+Docker kurulumu yoktur; proje yalnızca bir Android uygulamasıdır.
 
 ---
 
 ## Kullanım ve Yapılandırma
 
 1. İlk açılışta kurulum ekranını tamamlayın (bildirim, tam ekran uyarı, kesin alarm ve konum izinleri).
-2. **Sayaç** sekmesinden protokolünüzü seçip orucu başlatın; **Geçmiş** sekmesinde seri ve takvimi izleyin; **Ayarlar** sekmesinden davranışları özelleştirin.
+2. Ana ekrandan protokolünüzü seçip orucu başlatın; **Fazlar ve Geçmiş** çekmecesinden ya da **Ayarlar** simgesinden Geçmiş ve Ayarlar ekranlarına ulaşın (alt sekme çubuğu yoktur).
 
 Başlıca ayarlar (varsayılanlar koddan alınmıştır):
 
 | Ayar | Varsayılan | Aralık / Seçenekler |
 |---|---|---|
 | Protokol | `16:8` | Yukarıdaki protokol listesi |
-| Özel oruç / yeme süresi | 16 / 8 saat | 1–168 / 1–24 saat |
+| Özel oruç / yeme süresi | 16 / 8 saat | 1–72 / 1–24 saat (arayüz) |
 | Otomatik yeme penceresi | Açık | Açık / Kapalı |
 | Seri kuralı | `%100` | `%100`, `%80`, `En az 12s` |
 | Gün batımı / doğumu ofseti | 0 dk | −120 … +120 dk |
-| Erteleme süresi | 30 dk | 5–120 dk |
+| Erteleme süresi | 30 dk | 15 / 30 / 45 / 60 dk |
 | Tam ekran ekranı açık kalma / otomatik kapanma | 60 sn / 5 dk | 15–300 sn / 1–30 dk |
 | Tema | Sistem | Sistem, Koyu, Açık |
 | Uyarı sesi | Sesli + Titreşim | Sesli + Titreşim, Yalnızca Titreşim, Sessiz Görsel |
@@ -200,14 +197,16 @@ Başlıca ayarlar (varsayılanlar koddan alınmıştır):
 
 ### İzinler
 
-`AndroidManifest.xml`'de tanımlıdır: `POST_NOTIFICATIONS`, `SCHEDULE_EXACT_ALARM`, `USE_FULL_SCREEN_INTENT`, `RECEIVE_BOOT_COMPLETED`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` (yalnızca GPS ile konum için), `INTERNET` / `ACCESS_NETWORK_STATE` (yalnızca güncelleme denetimi/indirme) ve `REQUEST_INSTALL_PACKAGES` (uygulama içi güncelleme kurulumu).
+Kaynak `AndroidManifest.xml`'de tanımlıdır: `POST_NOTIFICATIONS`, `POST_PROMOTED_NOTIFICATIONS` (Android 16 canlı bildirim), `SCHEDULE_EXACT_ALARM`, `USE_FULL_SCREEN_INTENT`, `RECEIVE_BOOT_COMPLETED`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` (yalnızca GPS ile konum için), `INTERNET` / `ACCESS_NETWORK_STATE` (yalnızca güncelleme denetimi/indirme) ve `REQUEST_INSTALL_PACKAGES` (uygulama içi güncelleme kurulumu).
+
+Birleşik (merged) APK manifestinde Glance/WorkManager kaynaklı geçişli `WAKE_LOCK`, `FOREGROUND_SERVICE` ve `com.lyldz.fasila.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` izinleri de bulunur; bunlar uygulama kodu tarafından doğrudan istenmez.
 
 ---
 
 ## Yol Haritası
 
-Depoda belgelenmiş açık bir yol haritası bulunmamaktadır. Geliştirme geçmişi için [etiketlere](https://github.com/lyldz/fasila/tags) (`v0.1.0`, `v0.2.0`, `v0.3.0`) ve commit geçmişine bakabilirsiniz.
+Açık/ileriye dönük bir yol haritası dosyası yoktur; yükseltme turlarının planı ve sonuçları kökteki [`UPGRADE_PLAN.md`](./UPGRADE_PLAN.md) dosyasında tutulur. `v0.6.0` (P0 bütünlük sürümü: evre/7 gün tutarlılığı, sirkadiyen durum makinesi, geçmiş bütçesi, uyarı oturum güvenliği, yedek güveni, kilit ekranı/açılış) bu dosyada izlenir. Yedek sağlığı/cihaz değişimi (F-01), çevrimdışı ilçe seçici (F-02) ve planlı mola günleri (F-03) `v0.7.0` planına bırakılmıştır. Geliştirme geçmişi için [etiketlere](https://github.com/lyldz/fasila/tags) (`v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.4.1`, `v0.5.0`, `v0.6.0`) ve commit geçmişine bakabilirsiniz.
 
 ## Lisans
 
-Lisans belirtilmemiş. Depoda bir `LICENSE` dosyası bulunmamaktadır.
+Kod için lisans belirtilmemiş; depoda bir `LICENSE` dosyası bulunmamaktadır. Gömülü ilçe verisi GeoNames ADM2 kayıtlarından işlenmiştir ve **CC BY 4.0** lisansına tabidir; ayrıntı ve atıf için [`docs/NOTICE-districts.md`](./docs/NOTICE-districts.md) dosyasına bakın.

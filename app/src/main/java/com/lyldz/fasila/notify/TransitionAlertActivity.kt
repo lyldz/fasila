@@ -24,11 +24,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -37,16 +40,20 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -68,6 +75,7 @@ import com.lyldz.fasila.ui.theme.FasilaTheme
 import com.lyldz.fasila.ui.theme.LocalFasilaColors
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.min
 import kotlinx.coroutines.launch
 
 enum class TransitionKind {
@@ -95,7 +103,9 @@ private data class AlertPayload(
     val snoozeMinutes: Int,
     val keepScreenSec: Int,
     val autoCloseMin: Int,
-    val isTest: Boolean
+    val isTest: Boolean,
+    /** Uyarıyı doğuran oturum; eski/geçersiz uyarıda eylem yapılmaması için (P0-6). */
+    val sessionId: Long? = null
 )
 
 /**
@@ -202,6 +212,7 @@ class TransitionAlertActivity : ComponentActivity() {
         val keepSec = (src?.getIntExtra(EXTRA_KEEP_SCREEN_SEC, 60) ?: 60).coerceIn(15, 300)
         val closeMin = (src?.getIntExtra(EXTRA_AUTO_CLOSE_MIN, 5) ?: 5).coerceIn(1, 30)
         val isTest = src?.getBooleanExtra(EXTRA_IS_TEST, false) ?: false
+        val sessionId = src?.getLongExtra(AlertScheduler.EXTRA_SESSION_ID, -1L)?.takeIf { it > 0L }
         return AlertPayload(
             kind = kind,
             protocolId = protocolId,
@@ -216,7 +227,8 @@ class TransitionAlertActivity : ComponentActivity() {
             snoozeMinutes = snooze,
             keepScreenSec = keepSec,
             autoCloseMin = closeMin,
-            isTest = isTest
+            isTest = isTest,
+            sessionId = sessionId
         )
     }
 
@@ -246,11 +258,27 @@ class TransitionAlertActivity : ComponentActivity() {
         )
     }
 
+    /**
+     * P0-6: Uyarıyı doğuran oturum hâlâ güncel mi? Ekran açıkken oturum bitmiş, başka bir
+     * oturum başlamış ya da kullanıcı menüden farklı bir işlem yapmışsa eski uyarının
+     * düğmeleri veriyi bozmamalıdır. Sirkadiyen geçişte yeni oturum [AlertPayload.targetMs]
+     * anında başladığı için `startEpochMs == targetMs` de kabul edilir (mola butonu çalışsın).
+     * Test uyarılarında ve oturum kimliği taşınmayan eski intent'lerde doğrulama yapılmaz.
+     */
+    private suspend fun payloadStillRelevant(payload: AlertPayload): Boolean {
+        if (payload.isTest) return true
+        val sessionId = payload.sessionId ?: return true
+        val active = FasilaDatabase.get(applicationContext).dao().getActiveSession()
+        return active != null && (active.id == sessionId || active.startEpochMs == payload.targetMs)
+    }
+
     private fun handlePrimaryAction() {
         val current = payloadState
         Notifier.cancelTransitionAlert(this)
         if (!current.isTest) {
             FasilaApp.appScope.launch {
+                // Yalnızca uyarı hâlâ güncelse orucu bitir / başlat; değilse yalnız uygulamayı aç.
+                if (!payloadStillRelevant(current)) return@launch
                 val repo = FasilaRepository(
                     dao = FasilaDatabase.get(applicationContext).dao(),
                     settingsStore = SettingsStore(applicationContext)
@@ -271,6 +299,7 @@ class TransitionAlertActivity : ComponentActivity() {
         Notifier.cancelTransitionAlert(this)
         if (!current.isTest) {
             FasilaApp.appScope.launch {
+                if (!payloadStillRelevant(current)) return@launch
                 val settingsStore = SettingsStore(applicationContext)
                 val repo = FasilaRepository(
                     dao = FasilaDatabase.get(applicationContext).dao(),
@@ -288,6 +317,7 @@ class TransitionAlertActivity : ComponentActivity() {
         Notifier.cancelTransitionAlert(this)
         if (!current.isTest) {
             FasilaApp.appScope.launch {
+                if (!payloadStillRelevant(current)) return@launch
                 val repo = FasilaRepository(
                     dao = FasilaDatabase.get(applicationContext).dao(),
                     settingsStore = SettingsStore(applicationContext)
@@ -375,8 +405,13 @@ private fun TransitionAlertScreen(
     val subLabel = when (payload.kind) {
         TransitionKind.FAST_DONE ->
             "${Format.relativeDateTime(payload.startMs, zoneId = zone)} → ${Format.timeOnly(payload.targetMs, zone)}"
-        TransitionKind.CIRCADIAN_SUNSET -> stringResource(R.string.alert_badge_circadian)
-        TransitionKind.EAT_DONE -> stringResource(R.string.alert_badge_eat_done)
+        // Rozet zaten "SİRKADİYEN GEÇİŞ" / "YEME PENCERESİ BİTTİ" diyor; burada tekrar yerine
+        // anlamlı bağlam: şehir · saat ve bitiş saati.
+        TransitionKind.CIRCADIAN_SUNSET -> "${payload.cityName} · ${Format.timeOnly(payload.targetMs, zone)}"
+        TransitionKind.EAT_DONE -> stringResource(
+            R.string.alert_sub_eat_done_end,
+            Format.timeOnly(payload.targetMs, zone)
+        )
     }
 
     val boxTitle = when {
@@ -390,7 +425,8 @@ private fun TransitionAlertScreen(
                 latitude = payload.latitude,
                 longitude = payload.longitude,
                 zoneId = zone,
-                sunriseOffsetMin = payload.sunriseOffsetMin
+                sunriseOffsetMin = payload.sunriseOffsetMin,
+                sunsetOffsetMin = payload.sunsetOffsetMin
             )
             stringResource(
                 R.string.alert_circadian_window,
@@ -399,7 +435,8 @@ private fun TransitionAlertScreen(
                 Format.compactHmFromMs(nextSunrise - payload.targetMs)
             )
         }
-        else -> stringResource(R.string.action_start_fast)
+        // EAT_DONE'da birincil düğme "Orucu Başlat" diyor; kutu başlığı sıradaki hedefi anlatır.
+        else -> stringResource(R.string.alert_next_fast_title)
     }
 
     val boxSubtitle = when {
@@ -413,21 +450,27 @@ private fun TransitionAlertScreen(
             stringResource(R.string.alert_subtitle_eat_done)
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .safeDrawingPadding()
-            .padding(horizontal = 24.dp, vertical = 20.dp)
+    val density = LocalDensity.current
+    CompositionLocalProvider(
+        // 52 sp saat ve uzun düğme metinleri küçük ekranlarda taşmasın diye yazı ölçeği 1.3x'e kadar.
+        LocalDensity provides Density(density.density, min(density.fontScale, 1.3f))
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .safeDrawingPadding()
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Üst içerik sığdığında dikeyde ortalanır; küçük ekran/yüksek yazıda kaydırılır.
             Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(top = 20.dp)
+                verticalArrangement = Arrangement.Center
             ) {
                 Surface(
                     shape = CircleShape,
@@ -472,9 +515,16 @@ private fun TransitionAlertScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = mainClock,
-                    fontSize = 52.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.text
+                    style = MaterialTheme.typography.displayLarge.copy(
+                        fontSize = 52.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = colors.text,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -483,33 +533,35 @@ private fun TransitionAlertScreen(
                     color = colors.mutedText,
                     textAlign = TextAlign.Center
                 )
-            }
+                Spacer(Modifier.height(14.dp))
 
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = colors.card,
-                border = BorderStroke(1.dp, colors.cardBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.card,
+                    border = BorderStroke(1.dp, colors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = boxTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.copper,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = boxSubtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.mutedText,
-                        textAlign = TextAlign.Center
-                    )
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = boxTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.copper,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = boxSubtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.mutedText,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
+            Spacer(Modifier.height(12.dp))
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -527,7 +579,7 @@ private fun TransitionAlertScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .heightIn(min = 56.dp)
                             .pressScale(pressSource)
                     ) {
                         Text(
@@ -543,7 +595,7 @@ private fun TransitionAlertScreen(
                         border = BorderStroke(1.5.dp, colors.cardBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .heightIn(min = 50.dp)
                     ) {
                         Text(
                             text = stringResource(R.string.action_open_app),
@@ -577,13 +629,14 @@ private fun TransitionAlertScreen(
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
+                            .heightIn(min = 56.dp)
                             .pressScale(pressSource)
                     ) {
                         Text(
                             text = primaryText,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
                         )
                     }
 
@@ -593,7 +646,7 @@ private fun TransitionAlertScreen(
                         border = BorderStroke(1.5.dp, colors.cardBorder),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp)
+                            .heightIn(min = 50.dp)
                     ) {
                         Text(
                             text = stringResource(

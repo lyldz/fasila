@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Gece: yalnız Theme.Fasila koyu zemine geçer; Theme.Fasila.Alert values/themes.xml'den gelir. -->
+    <style name="Theme.Fasila" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/app_window_bg</item>
+        <item name="android:colorAccent">@color/notif_copper</item>
+    </style>
+</resources>

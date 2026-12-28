@@ -2,6 +2,8 @@
 <resources>
     <color name="ic_launcher_background">#FF150D0A</color>
     <color name="alert_bg">#FF090504</color>
+    <!-- Açık tema Allık (krem) zemin; gece temasında values-night/colors.xml bunu koyuya çevirir. -->
+    <color name="app_window_bg">#FFFBF4EE</color>
     <color name="notif_copper">#FFA9441F</color>
     <color name="notif_indigo">#FF3F6B4F</color>
     <color name="notif_track">#FFE9DBD0</color>

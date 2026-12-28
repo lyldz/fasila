@@ -9,6 +9,8 @@ data class CircadianWeekDay(
     val sunriseEpochMs: Long,
     val sunsetEpochMs: Long,
     val fastMinutes: Int,
+    /** O gecenin orucunun bittiği ertesi gün doğuşu (ofsetli). */
+    val fastEndSunriseEpochMs: Long,
 )
 
 /** Sirkadiyen 7 günlük pencere: bugünden başlayarak gün doğumu, gün batımı ve gece orucu süresi. */
@@ -39,6 +41,7 @@ object CircadianWeekCalculator {
                 sunriseEpochMs = sunrise,
                 sunsetEpochMs = sunset,
                 fastMinutes = ((nextSunrise - sunset) / 60_000L).coerceAtLeast(0L).toInt(),
+                fastEndSunriseEpochMs = nextSunrise,
             )
         }
     }
