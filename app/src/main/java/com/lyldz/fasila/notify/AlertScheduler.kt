@@ -72,7 +72,8 @@ object AlertScheduler {
                     kind = kind,
                     protocolId = active.protocolId,
                     startMs = active.startEpochMs,
-                    targetMs = targetMs
+                    targetMs = targetMs,
+                    sessionId = active.id
                 )
                 scheduleAt(context, REQ_TRANSITION, targetMs, intent, settings.preferExactAlarm)
             }
@@ -120,7 +121,8 @@ object AlertScheduler {
                     kind = TransitionKind.CIRCADIAN_SUNSET.name,
                     protocolId = FastingProtocol.CIRCADIAN.id,
                     startMs = sched.windowStartMs,
-                    targetMs = sched.windowEndMs
+                    targetMs = sched.windowEndMs,
+                    sessionId = -1L
                 )
                 scheduleAt(context, REQ_TRANSITION, sched.windowEndMs, intent, settings.preferExactAlarm)
             }
@@ -161,9 +163,11 @@ object AlertScheduler {
         kind: String,
         protocolId: String,
         startMs: Long,
-        targetMs: Long
+        targetMs: Long,
+        sessionId: Long
     ): Intent = Intent(context, AlarmReceiver::class.java).apply {
         action = ACTION_TRANSITION_ALARM
+        putExtra(EXTRA_SESSION_ID, sessionId)
         putExtra(TransitionAlertActivity.EXTRA_KIND, kind)
         putExtra(TransitionAlertActivity.EXTRA_PROTOCOL, protocolId)
         putExtra(TransitionAlertActivity.EXTRA_START_MS, startMs)

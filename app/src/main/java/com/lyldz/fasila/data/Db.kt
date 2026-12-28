@@ -64,6 +64,17 @@ interface FasilaDao {
     @Query("SELECT * FROM fasting_sessions WHERE id = :id")
     suspend fun getSessionById(id: Long): SessionEntity?
 
+    /** Tüm bitmiş oturumların en geç bitiş anı; yeni oturum başlangıcını çakışmasız sınırlamak için. */
+    @Query("SELECT MAX(endEpochMs) FROM fasting_sessions WHERE endEpochMs IS NOT NULL")
+    suspend fun latestEndedAtMs(): Long?
+
+    /** Aynı [startEpochMs, endEpochMs] aralığında tamamlanmış oruç kaydı var mı (idempotent sync). */
+    @Query(
+        "SELECT COUNT(*) FROM fasting_sessions WHERE phaseType = 'FASTING' " +
+            "AND startEpochMs = :startEpochMs AND endEpochMs = :endEpochMs"
+    )
+    suspend fun countCompletedFast(startEpochMs: Long, endEpochMs: Long): Int
+
     @Query("SELECT * FROM rest_days ORDER BY epochDay DESC")
     fun observeRestDays(): Flow<List<RestDayEntity>>
 

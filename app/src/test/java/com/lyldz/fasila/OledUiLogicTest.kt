@@ -42,6 +42,9 @@ class OledUiLogicTest {
     // --- Evre grupları ---
     @Test
     fun phaseGroupsMapByFixedHours() {
+        assertEquals("Sindirim", PhaseGroup.EARLY.title)
+        assertEquals("Kan Şekeri Dengesi", PhaseGroup.FAT_BURN.title)
+        assertEquals("Derinleşen Açlık", PhaseGroup.DEEP.title)
         assertEquals(PhaseGroup.EARLY, PhaseGroup.atElapsedMs(0))
         assertEquals(PhaseGroup.EARLY, PhaseGroup.atElapsedMs(4 * h - 1))
         assertEquals(PhaseGroup.FAT_BURN, PhaseGroup.atElapsedMs(4 * h))

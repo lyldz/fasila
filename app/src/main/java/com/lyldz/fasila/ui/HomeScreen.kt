@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -78,7 +79,7 @@ import com.lyldz.fasila.R
 import com.lyldz.fasila.core.BurnIn
 import com.lyldz.fasila.core.FastingMood
 import com.lyldz.fasila.core.FastingProtocol
-import com.lyldz.fasila.core.PhaseGroup
+import com.lyldz.fasila.core.MetabolicPhase
 import com.lyldz.fasila.core.SessionKind
 import com.lyldz.fasila.core.SolarCalculator
 import com.lyldz.fasila.data.FasilaSettings
@@ -118,7 +119,6 @@ fun HomeScreen(
     val snap = state.timerSnapshot
     val active = state.activeSession
     val settings = state.settings
-    val isCircadian = settings.protocol.isCircadian
     val zone = ZoneId.systemDefault()
     val reducedMotion = rememberReducedMotion()
     val overlays = rememberHomeOverlayState()
@@ -164,12 +164,15 @@ fun HomeScreen(
                 )
                 Spacer(Modifier.height(8.dp))
 
+                // Protokol çipi devam eden oturumun protokolünü gösterir; ayar protokolü
+                // yalnız aktif oturum yokken geçerlidir (Y-02).
+                val chipProtocol = active?.let { FastingProtocol.fromId(it.protocolId) } ?: settings.protocol
                 InfoChips(
                     tk = tk,
-                    protocolTitle = if (settings.protocol == FastingProtocol.CUSTOM) {
+                    protocolTitle = if (chipProtocol == FastingProtocol.CUSTOM) {
                         "${settings.customFastHours}:${settings.customEatHours}"
                     } else {
-                        settings.protocol.title
+                        chipProtocol.title
                     },
                     showPhaseDetail = snap.kind == SessionKind.FASTING,
                     onProtocol = { overlays.showProtocolSheet = true },
@@ -191,10 +194,16 @@ fun HomeScreen(
                 val pct = (progress * 100f).toInt().coerceIn(0, 100)
                 val endLabel = Format.timeOnly(snap.targetEndEpochMs, zone)
                 val remainingHm = Format.compactHmFromMs(snap.remainingMs)
-                val dialDesc = when (snap.kind) {
-                    SessionKind.FASTING -> stringResource(R.string.dial_cd_fasting, remainingHm, pct, endLabel)
-                    SessionKind.EATING -> stringResource(R.string.dial_cd_eating, remainingHm, endLabel)
-                    null -> stringResource(R.string.dial_cd_idle)
+                val skippedNow = state.isCircadianSkipped()
+                val dialDesc = when {
+                    skippedNow -> stringResource(R.string.home_skipped_status) + ". " + stringResource(
+                        R.string.home_skipped_until,
+                        Format.relativeDateTime(settings.circadianSkippedUntilMs, state.nowEpochMs, zone)
+                    )
+                    snap.kind == SessionKind.FASTING ->
+                        stringResource(R.string.dial_cd_fasting, remainingHm, pct, endLabel)
+                    snap.kind == SessionKind.EATING -> stringResource(R.string.dial_cd_eating, remainingHm, endLabel)
+                    else -> stringResource(R.string.dial_cd_idle)
                 }
                 val sunDesc = if (model.sunIsDay) {
                     stringResource(R.string.dial_cd_sun_day, (model.sunFraction * 100).toInt())
@@ -443,40 +452,54 @@ private fun DialCenter(
     val settings = state.settings
     val zone = ZoneId.systemDefault()
     val clockSp = (dialSize.value * 0.15f).coerceIn(30f, 48f).sp
+    val skipped = state.isCircadianSkipped()
 
     val statusLabel = when {
+        skipped -> stringResource(R.string.home_skipped_status)
         snap.kind == SessionKind.FASTING && snap.isTargetReached -> stringResource(R.string.status_target_reached)
         snap.kind == SessionKind.FASTING -> stringResource(
             R.string.home_status_fasting_group,
-            PhaseGroup.atElapsedMs(snap.elapsedMs).title.uppercase(trLocale)
+            // 6 evreli model tek doğruluk kaynağı: bildirim/widget/tile ile aynı ad (ör. 13. saatte
+            // "Yağ Yakımı"). 3'lü PhaseGroup yalnız "Faz Akışı" çubuğunda grup etiketi olarak kalır.
+            MetabolicPhase.atElapsedMs(snap.elapsedMs).title.uppercase(trLocale)
         )
         snap.kind == SessionKind.EATING && snap.isTargetReached -> stringResource(R.string.status_eat_done)
         snap.kind == SessionKind.EATING -> stringResource(R.string.status_eating)
         state.isTodayRestDay -> stringResource(R.string.status_rest_day)
         else -> stringResource(R.string.status_idle)
     }
-    val clock = when (snap.kind) {
-        SessionKind.FASTING, SessionKind.EATING ->
+    val clock = when {
+        // B-06: erken bitirilen sirkadiyen oruçta büyük saat, devamın başlayacağı (gün doğumu) saatidir.
+        skipped -> Format.timeOnly(settings.circadianSkippedUntilMs, zone)
+        snap.kind == SessionKind.FASTING || snap.kind == SessionKind.EATING ->
             if (snap.isTargetReached) "+" + Format.clockHms(snap.overtimeMs) else Format.clockHms(snap.remainingMs)
-        null -> if (settings.protocol.isCircadian) {
+        settings.protocol.isCircadian ->
             Format.timeOnly(state.circadianSchedule.todaySunsetMs, zone) + ":00"
-        } else {
+        else -> {
             val fh = if (settings.protocol == FastingProtocol.CUSTOM) settings.customFastHours else settings.protocol.defaultFastHours
             "%02d:00:00".format(trLocale, fh)
         }
     }
-    val secIdx = clock.lastIndexOf(':')
     val annotated = buildAnnotatedString {
-        append(clock.substring(0, secIdx))
-        withStyle(SpanStyle(color = tk.textMuted)) { append(clock.substring(secIdx)) }
-    }
-    val sub = when (snap.kind) {
-        null -> if (settings.protocol.isCircadian) settings.cityName else settings.protocol.title
-        else -> if (snap.isTargetReached) {
-            stringResource(R.string.label_overtime, Format.compactHmFromMs(snap.overtimeMs))
+        // Saniyeli sayaçlarda (SS:dd:ss) yalnız saniye kısmı soluk; atlandı durumundaki
+        // "SS:dd" saatinde tamamı normal renkte kalır.
+        val secIdx = if (clock.length == 8 && clock.count { it == ':' } == 2) clock.lastIndexOf(':') else -1
+        if (secIdx > 0) {
+            append(clock.substring(0, secIdx))
+            withStyle(SpanStyle(color = tk.textMuted)) { append(clock.substring(secIdx)) }
         } else {
-            stringResource(R.string.home_end_at_progress, endLabel, pct)
+            append(clock)
         }
+    }
+    val sub = when {
+        skipped -> stringResource(
+            R.string.home_skipped_until,
+            Format.relativeDateTime(settings.circadianSkippedUntilMs, state.nowEpochMs, zone)
+        )
+        snap.kind == null -> if (settings.protocol.isCircadian) settings.cityName else settings.protocol.title
+        snap.isTargetReached ->
+            stringResource(R.string.label_overtime, Format.compactHmFromMs(snap.overtimeMs))
+        else -> stringResource(R.string.home_end_at_progress, endLabel, pct)
     }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = modifier.padding(horizontal = 24.dp)) {
@@ -517,9 +540,12 @@ private fun SunRow(tk: CircadianTokens, state: FasilaUiState) {
     val day = remember(state.nowEpochMs / 3_600_000L, s.latitude, s.longitude) {
         Instant.ofEpochMilli(state.nowEpochMs).atZone(zone).toLocalDate()
     }
-    val times = remember(day, s.latitude, s.longitude) {
+    val times = remember(day, s.latitude, s.longitude, s.sunriseOffsetMin, s.sunsetOffsetMin) {
         val sun = SolarCalculator.calculate(day, s.latitude, s.longitude, zone)
-        Triple(sun.sunriseEpochMs, SolarCalculator.solarNoonMs(day, s.longitude, zone), sun.sunsetEpochMs)
+        // Gösterilen doğuş/batış, sirkadiyen hesapla aynı ofsetleri taşır (öğle ofsetsiz kalır).
+        val sunriseMs = sun.sunriseEpochMs + s.sunriseOffsetMin * 60_000L
+        val sunsetMs = sun.sunsetEpochMs + s.sunsetOffsetMin * 60_000L
+        Triple(sunriseMs, SolarCalculator.solarNoonMs(day, s.longitude, zone), sunsetMs)
     }
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -559,12 +585,24 @@ private fun Actions(
     onToggleTodayRest: () -> Unit
 ) {
     val snap = state.timerSnapshot
-    val isCircadian = state.settings.protocol.isCircadian
     val active = state.activeSession
+    // Y-02: eylem düzeni devam eden oturumun protokolüne göre seçilir. Ayar protokolü
+    // yalnız aktif oturum yokken (boş / atlandı / mola) belirleyicidir; "Sonraki oruçta
+    // uygula" seçilmiş olsa bile süren oturumun butonları değişmez.
+    val activeProtocol = active?.let { FastingProtocol.fromId(it.protocolId) } ?: state.settings.protocol
+    val isCircadian = activeProtocol.isCircadian
+    val skipped = state.isCircadianSkipped()
+    val zone = ZoneId.systemDefault()
     val restLabel = stringResource(
         if (state.isTodayRestDay) R.string.action_unmark_rest_today else R.string.action_mark_rest_today
     )
     val primaryIsRest = isCircadian && snap.kind != SessionKind.FASTING
+    // Sirkadiyen aktif oruç varken mola işaretlemek o oturumu sildiği için önce onay istenir.
+    val restNeedsConfirm = isCircadian && snap.kind == SessionKind.FASTING && !state.isTodayRestDay
+    var showRestConfirm by remember { mutableStateOf(false) }
+    val requestRestToggle: () -> Unit = {
+        if (restNeedsConfirm) showRestConfirm = true else onToggleTodayRest()
+    }
 
     val pressSource = remember { MutableInteractionSource() }
     Row(
@@ -593,8 +631,19 @@ private fun Actions(
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold
                 )
             }
+            // B-06: erken bitirilen sirkadiyen oruç gün doğumuna kadar atlanmıştır. Bu durumda
+            // yanıltıcı "Bugünü Mola Günü Yap" CTA'sı yerine nötr bilgi satırı gösterilir.
+            skipped && !state.isTodayRestDay -> Text(
+                text = stringResource(
+                    R.string.home_skipped_until,
+                    Format.relativeDateTime(state.settings.circadianSkippedUntilMs, state.nowEpochMs, zone)
+                ),
+                style = MaterialTheme.typography.labelLarge,
+                color = tk.textMuted,
+                modifier = Modifier.weight(1f).padding(vertical = 12.dp)
+            )
             else -> OutlinedButton(
-                onClick = onToggleTodayRest, shape = RoundedCornerShape(27.dp), modifier = primaryMod,
+                onClick = requestRestToggle, shape = RoundedCornerShape(27.dp), modifier = primaryMod,
                 interactionSource = pressSource
             ) {
                 Text(restLabel, color = tk.amber, style = MaterialTheme.typography.titleMedium)
@@ -618,8 +667,8 @@ private fun Actions(
     }
     // İkincil eylemler
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!primaryIsRest && (isCircadian || snap.kind == null)) {
-            TextButton(onClick = onToggleTodayRest) {
+        if (!primaryIsRest && (isCircadian || snap.kind == null) && !skipped) {
+            TextButton(onClick = requestRestToggle) {
                 Text(restLabel, color = tk.textMuted, style = MaterialTheme.typography.labelLarge)
             }
         }
@@ -629,7 +678,37 @@ private fun Actions(
             }
         }
     }
+
+    if (showRestConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRestConfirm = false },
+            title = { Text(stringResource(R.string.home_rest_confirm_title)) },
+            text = { Text(stringResource(R.string.home_rest_confirm_body)) },
+            confirmButton = {
+                Button(onClick = {
+                    showRestConfirm = false
+                    onToggleTodayRest()
+                }) {
+                    Text(stringResource(R.string.home_rest_confirm_ok))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestConfirm = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
 }
+
+/**
+ * B-06: sirkadiyen oruç erken bitirildiyse gün doğumuna kadar aktif oturum olmadan "atlandı"
+ * durumu geçerlidir; ana ekran saat/gün bilgisini buna göre gösterir.
+ */
+private fun FasilaUiState.isCircadianSkipped(): Boolean =
+    activeSession == null &&
+        settings.protocol.isCircadian &&
+        settings.circadianSkippedUntilMs > nowEpochMs
 
 @Composable
 private fun DrawerHandle(tk: CircadianTokens, onOpen: () -> Unit, modifier: Modifier = Modifier) {

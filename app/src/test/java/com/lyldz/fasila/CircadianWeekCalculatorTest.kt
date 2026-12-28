@@ -59,8 +59,13 @@ class CircadianWeekCalculatorTest {
 
         assertEquals(base.sunriseEpochMs - 15 * 60_000L, shifted.sunriseEpochMs)
         assertEquals(base.sunsetEpochMs + 20 * 60_000L, shifted.sunsetEpochMs)
+        assertEquals(solar1.sunriseEpochMs - 15 * 60_000L, shifted.fastEndSunriseEpochMs)
         assertEquals(
             ((solar1.sunriseEpochMs - 15 * 60_000L) - (solar0.sunsetEpochMs + 20 * 60_000L)) / 60_000L,
+            shifted.fastMinutes.toLong(),
+        )
+        assertEquals(
+            (shifted.fastEndSunriseEpochMs - shifted.sunsetEpochMs) / 60_000L,
             shifted.fastMinutes.toLong(),
         )
     }

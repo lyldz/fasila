@@ -7,4 +7,26 @@
     <string name="history_delete_confirm_title">Kayıt silinsin mi?</string>
     <string name="history_delete_confirm_body">Bu oruç kaydı kalıcı olarak silinir; geri alınamaz.</string>
     <string name="action_retry">Tekrar dene</string>
+
+    <!-- v0.6.0 P0: sirkadiyen erken bitirme, mola onayı, yedek durumu ve hata mesajları -->
+    <string name="home_skipped_status">BUGÜN ATLANDI</string>
+    <string name="home_skipped_until">Devam: %1$s</string>
+    <string name="home_rest_confirm_title">Mola günü işaretlensin mi?</string>
+    <string name="home_rest_confirm_body">Bugünkü sirkadiyen orucunuz silinecek ve kısmi kayıt tutulmayacak. Devam edilsin mi?</string>
+    <string name="home_rest_confirm_ok">Mola günü yap</string>
+    <string name="auto_backup_last_ok">Son başarılı yedek: %1$s</string>
+    <string name="auto_backup_last_none">Henüz otomatik yedek alınmadı.</string>
+    <string name="auto_backup_last_failed">Son otomatik yedek başarısız (%1$s). Klasörü yeniden seçin.</string>
+    <string name="auto_backup_error_permission">klasöre erişilemiyor</string>
+    <string name="auto_backup_error_write">yazma hatası</string>
+    <string name="msg_backup_export_failed">Yedek dışa aktarılamadı.</string>
+    <string name="msg_backup_import_failed">Yedek okunamadı veya geçersiz.</string>
+    <string name="msg_undo_failed">Geri alınamadı.</string>
+    <string name="history_start_time_label">Başlangıç saati: %1$s</string>
+    <string name="exact_alarm_missing_note">Kesin alarm izni verilmedi; uyarılar gecikebilir.</string>
+    <string name="backup_import_confirm_active">Seçtiğiniz yedek mevcut oruç geçmişinizin, mola günlerinizin ve ayarlarınızın yerini alacak. Devam eden bir orucunuz varsa yedekteki durumla değişecek; otomatik yedek klasörü bu cihazda yeniden seçilmeli.</string>
+
+    <!-- v0.6.0 P0: arayüz (B) ek anahtarları -->
+    <string name="history_duration_hm">Süre: %1$d sa %2$d dk</string>
+    <string name="history_start_future">Başlangıç gelecekte olamaz.</string>
 </resources>

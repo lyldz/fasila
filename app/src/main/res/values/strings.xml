@@ -27,7 +27,7 @@
     <string name="action_end_fast_early">Orucu Erken Bitir</string>
     <string name="action_undo">Geri Al</string>
     <string name="action_open_app">Uygulamayı Aç</string>
-    <string name="action_ok_close">Tamam / Kapat</string>
+    <string name="action_ok_close">Tamam</string>
     <string name="action_select_city">Şehir Seç</string>
     <string name="action_find_gps">GPS ile Konum Bul</string>
 
@@ -58,6 +58,7 @@
 
     <!-- Bitiş Ruh Hali / Not -->
     <string name="finish_title">Oruç Tamamlandı</string>
+    <string name="finish_title_early">Orucu Bitir</string>
     <string name="finish_duration_summary">Süre: %1$s</string>
     <string name="finish_mood_label">Nasıl hissettiniz? (İsteğe bağlı)</string>
     <string name="finish_note_hint">Kısa not (isteğe bağlı)</string>
@@ -175,12 +176,14 @@
     <string name="alert_badge_fast_done">ORUÇ TAMAMLANDI</string>
     <string name="alert_badge_eat_done">YEME PENCERESİ BİTTİ</string>
     <string name="alert_badge_circadian">SİRKADİYEN GEÇİŞ</string>
-    <string name="alert_action_finish_and_eat">Orucu Bitir &amp; Yeme Penceresi</string>
+    <string name="alert_action_finish_and_eat">Orucu Bitir ve Yeme Penceresini Başlat</string>
     <string name="alert_action_finish_only">Orucu Bitir</string>
     <string name="alert_action_start_fast">Orucu Başlat</string>
     <string name="alert_action_close_continue">Kapat (Oruç Devam Etsin)</string>
     <string name="alert_subtitle_fast_done">Bitirmezseniz sayaç artı (+) süre olarak saymaya devam eder.</string>
-    <string name="alert_subtitle_eat_done">Ertesi pencereye kadar yalnızca su ve şekersiz sade içecekler.</string>
+    <string name="alert_subtitle_eat_done">Yeme penceresi kapandı; ertesi pencereye kadar oruç başlıyor.</string>
+    <string name="alert_next_fast_title">Sıradaki: Oruç</string>
+    <string name="alert_sub_eat_done_end">Bitiş %1$s</string>
     <string name="alert_circadian_sunset_sub">Gün batımı geldi; gece orucunuz otomatik başladı.</string>
     <string name="alert_circadian_sunrise_sub">Gece orucunuz tamamlandı; gündüz yeme penceresi otomatik başladı.</string>
     <string name="alert_circadian_window">Gece Fasılası: %1$s → %2$s (%3$s)</string>
@@ -218,8 +221,6 @@
     <string name="msg_fast_saved_undo">Oruç kaydedildi</string>
     <string name="msg_backup_exported">Yedek dışa aktarıldı.</string>
     <string name="msg_backup_imported">Yedek başarıyla geri yüklendi.</string>
-    <string name="msg_backup_failed">Yedekleme işlemi tamamlanamadı.</string>
-    <string name="backup_import_confirm">Seçtiğiniz yedek mevcut oruç geçmişinizin, mola günlerinizin ve ayarlarınızın yerini alacak.</string>
     <string name="msg_settings_reset">Ayarlar varsayılana döndürüldü.</string>
     <string name="msg_location_updated">Konum güncellendi: %1$s</string>
     <string name="msg_location_failed">Konum alınamadı; şehir seçimini kullanabilirsiniz.</string>
@@ -228,7 +229,7 @@
     <string name="home_end_at_progress">Bitiş %1$s · %%%2$d</string>
     <string name="home_status_fasting_group">ORUÇ · %1$s</string>
     <string name="home_sunrise">Doğuş</string>
-    <string name="home_solar_noon">Güneş Öğlesi</string>
+    <string name="home_solar_noon">Öğle</string>
     <string name="home_sunset">Batış</string>
     <string name="home_drawer_handle">Fazlar ve Geçmiş</string>
     <string name="home_open_settings">Ayarlar</string>
@@ -289,7 +290,8 @@
     <string name="auto_backup_hint">Yedekler seçilen klasörde fasila-yedek-*.json adıyla tutulur; eski dosyalar otomatik silinir.</string>
 
     <!-- Sirkadiyen 7 günlük pencere -->
-    <string name="circadian_week_title">SİRKADİYEN 7 GÜN</string>
+    <string name="circadian_week_title">SİRKADİYEN 7 GECE</string>
+    <string name="circadian_week_row_cd">%1$s: batış %2$s, doğuş %3$s, oruç %4$s</string>
     <string name="circadian_week_col_day">Gün</string>
     <string name="circadian_week_col_sunset">Batış</string>
     <string name="circadian_week_col_sunrise">Doğuş</string>

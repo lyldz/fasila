@@ -15,6 +15,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -37,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -137,7 +140,9 @@ class MainActivity : ComponentActivity() {
                     AlertDialog(
                         onDismissRequest = { pendingImportUri = null },
                         title = { Text(stringResource(R.string.pref_import_json)) },
-                        text = { Text(stringResource(R.string.backup_import_confirm)) },
+                        // P0-7: yedek aktif orucu/ayarları da değiştirebilir ve otomatik yedek
+                        // klasörü bu cihazda yeniden seçilmelidir; kullanıcı bunu görerek onaylar.
+                        text = { Text(stringResource(R.string.backup_import_confirm_active)) },
                         confirmButton = {
                             TextButton(onClick = {
                                 pendingImportUri = null
@@ -368,10 +373,28 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** DataStore okunana kadar hiçbir şey çizme: kurulum ekranı soğuk açılışta yanıp sönmesin. */
+/**
+ * DataStore okunana kadar hiçbir şey çizme: kurulum ekranı soğuk açılışta yanıp sönmesin.
+ * Bunun yerine (P0-9) pencerenin kendi zeminiyle aynı renkte statik marka duruşu gösterilir;
+ * açık temada krem, koyu temada OLED siyahı. Animasyon/spinner yoktur.
+ */
 @Composable
 internal fun LoadingGate(isLoaded: Boolean, content: @Composable () -> Unit) {
-    if (isLoaded) content()
+    if (isLoaded) {
+        content()
+    } else {
+        val tk = LocalCircadian.current
+        Box(
+            modifier = Modifier.fillMaxSize().background(tk.bg),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = stringResource(R.string.brand_wordmark),
+                style = MaterialTheme.typography.displayLarge,
+                color = tk.text
+            )
+        }
+    }
 }
 
 /**

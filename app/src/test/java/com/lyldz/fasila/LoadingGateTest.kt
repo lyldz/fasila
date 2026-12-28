@@ -53,6 +53,14 @@ class LoadingGateTest {
     }
 
     @Test
+    fun showsStaticBrandWhileLoadingInsteadOfBlankScreen() {
+        // P0-9: DataStore okunurken pencerenin kendi zeminiyle uyumlu statik marka duruşu görünür.
+        compose.setContent { LoadingGate(false) { Text("kurulum") } }
+        compose.onNodeWithText("fasıla").assertExists()
+        compose.onNodeWithText("kurulum").assertDoesNotExist()
+    }
+
+    @Test
     fun slowScreenStateIgnoresSecondTicksButNotDayChange() {
         val zone = ZoneId.of("Europe/Istanbul")
         val noon = 1_798_362_000_000L

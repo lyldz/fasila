@@ -14,6 +14,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,8 +35,9 @@ private val timeFmt = DateTimeFormatter.ofPattern("HH:mm", trLocale)
 private val dateFmt = DateTimeFormatter.ofPattern("d MMM EEE", trLocale)
 
 /**
- * Sirkadiyen modda önümüzdeki 7 günün penceresi. Faz çekmecesine yerleştirilir; sirkadiyen
- * olmayan protokolde hiçbir şey çizmez, başlığını kendisi çizer.
+ * Sirkadiyen modda önümüzdeki 7 gece (gün batımı → ertesi gün doğuşu) penceresi. Faz
+ * çekmecesine yerleştirilir; sirkadiyen olmayan protokolde hiçbir şey çizmez, başlığını
+ * kendisi çizer. "Doğuş" sütunu, o gece orucunun bittiği gün doğumudur (batış + oruç).
  */
 @Composable
 fun CircadianWeek(
@@ -137,9 +140,21 @@ private fun CircadianWeekRow(
             day.fastMinutes % 60
         )
     }
+    // Satır: o günün gün batımı → ertesi gün doğuşu arasındaki gece orucu. "Doğuş" sütunu
+    // batış + oruç = gösterilen doğuş olacak şekilde orucun bittiği gün doğumudur.
+    val sunsetLabel = Instant.ofEpochMilli(day.sunsetEpochMs).atZone(zone).format(timeFmt)
+    val sunriseLabel = Instant.ofEpochMilli(day.fastEndSunriseEpochMs).atZone(zone).format(timeFmt)
+    val rowCd = stringResource(
+        R.string.circadian_week_row_cd,
+        dayLabel,
+        sunsetLabel,
+        sunriseLabel,
+        fastLabel
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .semantics(mergeDescendants = true) { contentDescription = rowCd }
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -150,14 +165,14 @@ private fun CircadianWeekRow(
             modifier = Modifier.weight(1.3f)
         )
         Text(
-            text = Instant.ofEpochMilli(day.sunsetEpochMs).atZone(zone).format(timeFmt),
+            text = sunsetLabel,
             style = numericStyle,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.End,
             modifier = Modifier.weight(1f)
         )
         Text(
-            text = Instant.ofEpochMilli(day.sunriseEpochMs).atZone(zone).format(timeFmt),
+            text = sunriseLabel,
             style = numericStyle,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.End,

@@ -148,14 +148,16 @@ fun HomeOverlays(
                                 .clickable {
                                     val cFast = if (proto == FastingProtocol.CUSTOM) customFast else null
                                     val cEat = if (proto == FastingProtocol.CUSTOM) customEat else null
-                                    if (active != null && proto != FastingProtocol.CUSTOM) {
+                                    // Aktif oturum varken CUSTOM dahil her protokol seçimi önce
+                                    // "Şimdi uygula / Sonraki oruçta uygula" diyaloğuna gider.
+                                    if (active != null) {
                                         showProtocolSheet = false
                                         pendingProtocolChoice = Triple(proto, cFast, cEat)
                                     } else if (proto != FastingProtocol.CUSTOM) {
                                         onSelectProtocol(proto, null, null, false)
                                         showProtocolSheet = false
                                     } else {
-                                        onSelectProtocol(proto, cFast, cEat, active != null)
+                                        onSelectProtocol(proto, cFast, cEat, false)
                                     }
                                 }
                         ) {
@@ -334,8 +336,11 @@ fun HomeOverlays(
             else -> 2
         }
         var daysBack by remember { mutableIntStateOf(initialDaysBack) }
-        var hour by remember { mutableIntStateOf(currentStart.hour) }
-        var minute by remember { mutableIntStateOf(currentStart.minute) }
+        // Gün içi toplam dakika: +1s/-1s ve +5dk/-5dk taşma/ödünçlemeyi doğru yapar
+        // (12:00 - 5dk = 11:55; 12:55 + 5dk = 13:00).
+        var totalMin by remember { mutableIntStateOf(currentStart.hour * 60 + currentStart.minute) }
+        val hour = totalMin / 60
+        val minute = totalMin % 60
 
         AlertDialog(
             onDismissRequest = { showEditStartDialog = false },
@@ -361,21 +366,21 @@ fun HomeOverlays(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            TextButton(onClick = { hour = (hour + 1) % 24 }) { Text("+1s") }
+                            TextButton(onClick = { totalMin = (totalMin + 60) % 1440 }) { Text("+1s") }
                             Text(
                                 text = String.format("%02d", hour),
                                 style = MaterialTheme.typography.headlineMedium
                             )
-                            TextButton(onClick = { hour = (hour + 23) % 24 }) { Text("-1s") }
+                            TextButton(onClick = { totalMin = (totalMin + 1380) % 1440 }) { Text("-1s") }
                         }
                         Text(":", style = MaterialTheme.typography.headlineMedium)
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            TextButton(onClick = { minute = (minute + 5) % 60 }) { Text("+5dk") }
+                            TextButton(onClick = { totalMin = (totalMin + 5) % 1440 }) { Text("+5dk") }
                             Text(
                                 text = String.format("%02d", minute),
                                 style = MaterialTheme.typography.headlineMedium
                             )
-                            TextButton(onClick = { minute = (minute + 55) % 60 }) { Text("-5dk") }
+                            TextButton(onClick = { totalMin = (totalMin + 1435) % 1440 }) { Text("-5dk") }
                         }
                     }
                 }
@@ -405,7 +410,14 @@ fun HomeOverlays(
 
         AlertDialog(
             onDismissRequest = { showFinishDialog = false },
-            title = { Text(stringResource(R.string.finish_title)) },
+            // "Oruç Tamamlandı" yalnız hedef dolunca; erken bitirmede "Orucu Bitir".
+            title = {
+                Text(
+                    stringResource(
+                        if (snap.isTargetReached) R.string.finish_title else R.string.finish_title_early
+                    )
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
@@ -446,7 +458,8 @@ fun HomeOverlays(
             },
             confirmButton = {
                 Button(onClick = {
-                    onEndFast(selectedMood, noteText, false)
+                    // Her bitirmede 8 sn Geri Al snackbar'ı çalışsın.
+                    onEndFast(selectedMood, noteText, true)
                     showFinishDialog = false
                 }) {
                     Text(stringResource(R.string.action_save))
@@ -454,7 +467,7 @@ fun HomeOverlays(
             },
             dismissButton = {
                 TextButton(onClick = {
-                    onEndFast(null, null, false)
+                    onEndFast(null, null, true)
                     showFinishDialog = false
                 }) {
                     Text(stringResource(R.string.action_skip))

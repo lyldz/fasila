@@ -41,6 +41,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyldz.fasila.R
@@ -199,7 +200,12 @@ private fun PhaseFlowSection(state: FasilaUiState, tk: CircadianTokens) {
                     Text(
                         text = g.title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = if (isCurrent) tk.text else tk.textMuted
+                        color = if (isCurrent) tk.text else tk.textMuted,
+                        // Grup adları (ör. "Kan Şekeri Dengesi") uzun olabilir; "Aktif" rozetini
+                        // taşırmamak için tek satırda kalan genişliğe sığar, gerekirse kısalır.
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
                     if (isCurrent) {
                         Spacer(Modifier.width(8.dp))

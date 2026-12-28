@@ -324,6 +324,15 @@ fun SettingsScreen(
                     checked = s.preferExactAlarm,
                     onCheckedChange = { v -> onUpdateSettings { it.copy(preferExactAlarm = v) } }
                 )
+                // P0-6: Hassas alarm izni yoksa uyarıların gecikebileceğini satırın altında belirt.
+                if (!permHealth.exactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Text(
+                        text = stringResource(R.string.exact_alarm_missing_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                }
                 HorizontalDivider(color = colors.track)
                 ReminderSettings(
                     settings = state.settings,

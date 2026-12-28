@@ -54,7 +54,8 @@ object FastingEngine {
         latitude: Double,
         longitude: Double,
         zoneId: ZoneId,
-        sunriseOffsetMin: Int
+        sunriseOffsetMin: Int,
+        sunsetOffsetMin: Int = 0
     ): Int {
         if (protocol.isCircadian) {
             val endMs = SolarCalculator.nextFastingTargetMs(
@@ -62,7 +63,8 @@ object FastingEngine {
                 latitude = latitude,
                 longitude = longitude,
                 zoneId = zoneId,
-                sunriseOffsetMin = sunriseOffsetMin
+                sunriseOffsetMin = sunriseOffsetMin,
+                sunsetOffsetMin = sunsetOffsetMin
             )
             return (((endMs - startEpochMs) / 60_000L).toInt()).coerceIn(60, 24 * 60)
         }
@@ -81,7 +83,8 @@ object FastingEngine {
         latitude: Double,
         longitude: Double,
         zoneId: ZoneId,
-        sunsetOffsetMin: Int
+        sunsetOffsetMin: Int,
+        sunriseOffsetMin: Int = 0
     ): Int {
         if (protocol.isCircadian) {
             val endMs = SolarCalculator.nextEatingTargetMs(
@@ -89,7 +92,8 @@ object FastingEngine {
                 latitude = latitude,
                 longitude = longitude,
                 zoneId = zoneId,
-                sunsetOffsetMin = sunsetOffsetMin
+                sunsetOffsetMin = sunsetOffsetMin,
+                sunriseOffsetMin = sunriseOffsetMin
             )
             return (((endMs - startEpochMs) / 60_000L).toInt()).coerceIn(60, 24 * 60)
         }

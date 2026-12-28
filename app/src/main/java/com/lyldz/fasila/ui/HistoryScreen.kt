@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,8 +58,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.lyldz.fasila.R
 import com.lyldz.fasila.core.DayHeatStatus
+import com.lyldz.fasila.core.FastingEngine
 import com.lyldz.fasila.core.FastingMood
 import com.lyldz.fasila.core.FastingProtocol
+import com.lyldz.fasila.core.SessionKind
+import com.lyldz.fasila.data.FasilaSettings
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.ui.theme.LocalFasilaColors
 import java.time.Instant
@@ -74,7 +78,7 @@ fun HistoryScreen(
     onShiftMonth: (Long) -> Unit,
     onToggleRestDay: (Long, Boolean) -> Unit,
     onAddManualFast: (Long, Long, String, Int, FastingMood?, String?) -> Unit,
-    onUpdateFast: (Long, Long, Long, FastingMood?, String?) -> Unit,
+    onUpdateFast: (Long, Long, Long, String, Int, FastingMood?, String?) -> Unit,
     onDeleteFast: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -408,15 +412,27 @@ fun HistoryScreen(
     selectedDateForRest?.let { date ->
         val epochDay = date.toEpochDay()
         val isRest = state.restEpochDays.contains(epochDay)
+        val active = state.activeSession
+        // Bugünü mola işaretlemek, süren sirkadiyen orucu sileceği için uyarı eklenir.
+        val deletesCircadianFast = !isRest &&
+            epochDay == today.toEpochDay() &&
+            active != null &&
+            FastingProtocol.fromId(active.protocolId).isCircadian &&
+            active.phaseType == SessionKind.FASTING.name
         AlertDialog(
             onDismissRequest = { selectedDateForRest = null },
             title = { Text(Format.fullDate(date)) },
             text = {
-                Text(
-                    stringResource(
-                        if (isRest) R.string.history_day_remove_rest else R.string.history_day_toggle_rest
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        stringResource(
+                            if (isRest) R.string.history_day_remove_rest else R.string.history_day_toggle_rest
+                        )
                     )
-                )
+                    if (deletesCircadianFast) {
+                        Text(stringResource(R.string.home_rest_confirm_body))
+                    }
+                }
             },
             confirmButton = {
                 Button(onClick = {
@@ -438,8 +454,11 @@ fun HistoryScreen(
     if (showAddDialog) {
         val nowTime = remember { LocalTime.now(zone) }
         var daysAgo by remember { mutableIntStateOf(1) }
-        var endHour by remember { mutableIntStateOf(12) }
-        var endMinute by remember { mutableIntStateOf(0) }
+        // Gün içi toplam dakika: -1s/+1s/-15dk/+15dk taşma ve ödünçlemeyi doğru yapar
+        // (12:00 - 15dk = 11:45; 23:45 + 15dk = 00:00).
+        var endTotalMin by remember { mutableIntStateOf(12 * 60) }
+        val endHour = endTotalMin / 60
+        val endMinute = endTotalMin % 60
         var durationHours by remember { mutableIntStateOf(16) }
         var chosenProtocol by remember { mutableStateOf(state.settings.protocol) }
         var chosenMood by remember { mutableStateOf<FastingMood?>(null) }
@@ -465,8 +484,7 @@ fun HistoryScreen(
                         onValueChange = { newDays ->
                             val rounded = newDays.roundToInt()
                             if (rounded == 0 && daysAgo != 0) {
-                                endHour = nowTime.hour
-                                endMinute = (nowTime.minute / 15) * 15
+                                endTotalMin = nowTime.hour * 60 + (nowTime.minute / 15) * 15
                             }
                             daysAgo = rounded
                         },
@@ -485,10 +503,10 @@ fun HistoryScreen(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TextButton(onClick = { endHour = (endHour + 23) % 24 }) { Text("-1s") }
-                        TextButton(onClick = { endHour = (endHour + 1) % 24 }) { Text("+1s") }
-                        TextButton(onClick = { endMinute = (endMinute + 45) % 60 }) { Text("-15dk") }
-                        TextButton(onClick = { endMinute = (endMinute + 15) % 60 }) { Text("+15dk") }
+                        TextButton(onClick = { endTotalMin = shiftClockMinutes(endTotalMin, -60) }) { Text("-1s") }
+                        TextButton(onClick = { endTotalMin = shiftClockMinutes(endTotalMin, 60) }) { Text("+1s") }
+                        TextButton(onClick = { endTotalMin = shiftClockMinutes(endTotalMin, -15) }) { Text("-15dk") }
+                        TextButton(onClick = { endTotalMin = shiftClockMinutes(endTotalMin, 15) }) { Text("+15dk") }
                     }
                     if (daysAgo == 0) {
                         Text(
@@ -558,11 +576,13 @@ fun HistoryScreen(
                     val rawEndMs = endDate.atTime(endHour, endMinute).atZone(zone).toInstant().toEpochMilli()
                     val safeEndMs = rawEndMs.coerceAtMost(nowMs)
                     val startMs = safeEndMs - durationHours * 3_600_000L
+                    // Hedef, süre değil seçilen protokolden hesaplanır (sirkadiyen için gün doğumu).
+                    val targetMinutes = targetMinutesFor(chosenProtocol, state.settings, startMs, zone)
                     onAddManualFast(
                         startMs,
                         safeEndMs,
                         chosenProtocol.id,
-                        durationHours * 60,
+                        targetMinutes,
                         chosenMood,
                         note
                     )
@@ -582,24 +602,101 @@ fun HistoryScreen(
     // Geçmiş Kaydı Düzenle / Sil Diyaloğu
     editingSession?.let { session ->
         val endMs = session.endEpochMs ?: session.startEpochMs
-        val initialHours = (((endMs - session.startEpochMs) / 3_600_000L).toInt()).coerceIn(1, 72)
-        var hours by remember(session.id) { mutableIntStateOf(initialHours) }
+        // Süre dakika cinsinden tutulur; 16 sa 40 dk gibi kayıtlar saat yuvarlamasıyla dakika kaybetmez.
+        val initialMinutes = (((endMs - session.startEpochMs) / 60_000L).toInt()).coerceIn(60, 10080)
+        val initialStart = Instant.ofEpochMilli(session.startEpochMs).atZone(zone)
+        // Başlangıç günü oturumun kendi günüdür; saat/dakika adımlayıcılarıyla düzeltilir.
+        val startDate = initialStart.toLocalDate()
+        var startTotalMin by remember(session.id) {
+            mutableIntStateOf(initialStart.hour * 60 + initialStart.minute)
+        }
+        var durationMin by remember(session.id) { mutableIntStateOf(initialMinutes) }
+        var chosenProtocol by remember(session.id) {
+            mutableStateOf(FastingProtocol.fromId(session.protocolId))
+        }
         var chosenMood by remember(session.id) { mutableStateOf(FastingMood.fromId(session.mood)) }
         var note by remember(session.id) { mutableStateOf(session.note.orEmpty()) }
+        val startHour = startTotalMin / 60
+        val startMinute = startTotalMin % 60
+        val startMs = startDate.atTime(startHour, startMinute).atZone(zone).toInstant().toEpochMilli()
+        // Gelecekte başlangıç engellenir; bitiş her durumda şu ana kırpılır (gelecek tarihli kayıt olmaz).
+        val startInFuture = startMs >= System.currentTimeMillis()
+        val startEpochLabel = String.format("%02d:%02d", startHour, startMinute)
 
         AlertDialog(
             onDismissRequest = { editingSession = null },
             title = { Text(stringResource(R.string.history_edit_title)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .heightIn(max = 440.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
                     Text(
-                        text = stringResource(R.string.history_duration_hours, hours),
+                        text = stringResource(R.string.history_start_time_label, startEpochLabel),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Text(
+                        text = Format.fullDate(startDate),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.mutedText
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { startTotalMin = shiftClockMinutes(startTotalMin, -60) }) { Text("-1s") }
+                        TextButton(onClick = { startTotalMin = shiftClockMinutes(startTotalMin, 60) }) { Text("+1s") }
+                        TextButton(onClick = { startTotalMin = shiftClockMinutes(startTotalMin, 1425) }) { Text("-15dk") }
+                        TextButton(onClick = { startTotalMin = shiftClockMinutes(startTotalMin, 15) }) { Text("+15dk") }
+                    }
+                    if (startInFuture) {
+                        Text(
+                            text = stringResource(R.string.history_start_future),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    Text(
+                        text = stringResource(
+                            R.string.history_duration_hm,
+                            durationMin / 60,
+                            durationMin % 60
+                        ),
                         style = MaterialTheme.typography.labelMedium
                     )
                     Slider(
-                        value = hours.toFloat(),
-                        onValueChange = { hours = it.roundToInt() },
-                        valueRange = 1f..48f
+                        value = durationMin.toFloat(),
+                        onValueChange = { raw ->
+                            // 15 dk adımlı; 60..10080 dk (1..168 saat).
+                            durationMin = snapDurationMinutes(raw)
+                        },
+                        valueRange = 60f..10080f
+                    )
+
+                    Text(
+                        text = stringResource(R.string.history_protocol_label),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FastingProtocol.entries.forEach { proto ->
+                            FilterChip(
+                                selected = chosenProtocol == proto,
+                                onClick = { chosenProtocol = proto },
+                                label = { Text(proto.title) }
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = stringResource(R.string.finish_mood_label),
+                        style = MaterialTheme.typography.labelMedium
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -623,21 +720,37 @@ fun HistoryScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val updatedEnd = session.startEpochMs + hours * 3_600_000L
-                    onUpdateFast(session.id, session.startEpochMs, updatedEnd, chosenMood, note)
-                    editingSession = null
-                }) {
+                Button(
+                    onClick = {
+                        val nowMs = System.currentTimeMillis()
+                        // Bitiş şu ana kırpılır; başlangıç gelecekteyse hiçbir şey kaydedilmez.
+                        val updatedEnd = minOf(startMs + durationMin * 60_000L, nowMs)
+                        if (updatedEnd > startMs) {
+                            val targetMinutes = targetMinutesFor(chosenProtocol, state.settings, startMs, zone)
+                            onUpdateFast(
+                                session.id,
+                                startMs,
+                                updatedEnd,
+                                chosenProtocol.id,
+                                targetMinutes,
+                                chosenMood,
+                                note
+                            )
+                            editingSession = null
+                        }
+                    },
+                    enabled = !startInFuture
+                ) {
                     Text(stringResource(R.string.action_save))
                 }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = { confirmDeleteId = session.id }) {
-                        Text(stringResource(R.string.action_delete), color = colors.copper)
+                        Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
                     }
                     TextButton(onClick = { editingSession = null }) {
-                        Text(stringResource(R.string.action_cancel))
+                        Text(stringResource(R.string.action_cancel), color = colors.mutedText)
                     }
                 }
             }
@@ -651,21 +764,61 @@ fun HistoryScreen(
             title = { Text(stringResource(R.string.history_delete_confirm_title)) },
             text = { Text(stringResource(R.string.history_delete_confirm_body)) },
             confirmButton = {
-                Button(onClick = {
-                    onDeleteFast(id)
-                    confirmDeleteId = null
-                    editingSession = null
-                }) {
+                Button(
+                    onClick = {
+                        onDeleteFast(id)
+                        confirmDeleteId = null
+                        editingSession = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
                     Text(stringResource(R.string.action_delete))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDeleteId = null }) {
-                    Text(stringResource(R.string.action_cancel))
+                    Text(stringResource(R.string.action_cancel), color = colors.mutedText)
                 }
             }
         )
     }
+}
+
+/**
+ * Geçmişe elle eklenen/düzenlenen kaydın hedefi, girilen süre değil seçilen protokolün
+ * hedefidir; sirkadiyen için başlangıç anına göre gün doğumu (+ ofset) hesaplanır.
+ */
+internal fun targetMinutesFor(
+    protocol: FastingProtocol,
+    settings: FasilaSettings,
+    startEpochMs: Long,
+    zone: ZoneId
+): Int = when (protocol) {
+    FastingProtocol.CUSTOM -> settings.customFastHours * 60
+    FastingProtocol.CIRCADIAN -> FastingEngine.targetMinutesForFast(
+        protocol = protocol,
+        customFastHours = settings.customFastHours,
+        startEpochMs = startEpochMs,
+        latitude = settings.latitude,
+        longitude = settings.longitude,
+        zoneId = zone,
+        sunriseOffsetMin = settings.sunriseOffsetMin,
+        sunsetOffsetMin = settings.sunsetOffsetMin
+    )
+    else -> protocol.defaultFastHours * 60
+}
+
+/** Gün içi toplam dakikayı dakika kaydırmasıyla 00:00..23:59 aralığında tutar (taşma/ödünçleme). */
+internal fun shiftClockMinutes(totalMinutes: Int, deltaMinutes: Int): Int =
+    Math.floorMod(totalMinutes + deltaMinutes, 1440)
+
+/** Düzenleme süresi kaydırıcısını 15 dk adımına yuvarlar ve 1–168 saat aralığına sıkıştırır. */
+internal fun snapDurationMinutes(raw: Float): Int {
+    val snapped = ((raw.roundToInt() + 7) / 15) * 15
+    return snapped.coerceIn(60, 10080)
 }
 
 @Composable

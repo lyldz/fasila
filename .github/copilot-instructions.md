@@ -10,7 +10,7 @@ Bu repodaki tüm issue çözümleri ve Pull Request (PR) değişiklikleri aşağ
   - `app/src/main/java/com/lyldz/fasila/` — Ana kaynak kodlar (`core/`, `data/`, `notify/`, `tile/`, `ui/`, `widget/`)
   - `app/src/main/res/` — Android kaynakları, metinler (`values/`), gece teması (`values-night/`) ve widget düzenleri
   - `app/src/test/java/com/lyldz/fasila/` — JUnit 4, Robolectric ve Compose UI test dosyaları
-  - `.github/workflows/` — GitHub Actions CI (`ci.yml`) ve sürüm yayınlama (`release.yml`) iş akışları
+  - `.github/workflows/` — GitHub Actions CI (`ci.yml`), sürüm yayınlama (`release.yml`) ve Copilot atama (`copilot-ata.yml`) iş akışları
 
 ## 2. Issue Sözleşmesi ve Kapsam Kuralları
 Bu repodaki issue'lar standart bir teknik reçete formatıyla açılır. Kodlamaya başlamadan önce issue'nun tamamını oku ve şu kurallara uy:
@@ -20,7 +20,7 @@ Bu repodaki issue'lar standart bir teknik reçete formatıyla açılır. Kodlama
 4. **Belirsizlik Durumu:** Issue'daki bir dosya yolu veya sembol mevcut kod tabanıyla uyuşmuyorsa tahmini bir çözüm uydurma; PR veya issue yorumunda uyumsuzluğu açıkça raporla.
 
 ## 3. Kod Stili ve Dil Kuralları
-- **Kod Dili:** Değişken, fonksiyon, sınıf, dosya adları ve teknik kod içi yorumlar **İngilizce** yazılır.
+- **Kod Dili:** Değişken, fonksiyon, sınıf ve dosya adları **İngilizce**; kod içi yorumlar mevcut kod tabanındaki gibi **Türkçe** yazılır.
 - **Kullanıcı Arayüzü (UI) Dili:** Uygulama içi metinler, hata mesajları ve kullanıcıya görünen etiketler **Türkçe** yazılır (aksi issue'da belirtilmedikçe). Mevcut metin kaynakları (`strings.xml`, `i18n` vb.) varsa sabit metin (hardcoded string) yazmak yerine bunları kullan.
 - **Mevcut Desene Uyum:** Yeni bir mimari yaklaşım getirmek yerine dosyanın ve projenin mevcut adlandırma, durum yönetimi (state management) ve stil alışkanlıklarını koru.
 - **Hata ve Uç Durum Yönetimi:** Boş veri, `null`, ağ kopması ve geçersiz kullanıcı girdisi gibi uç durumları sessizce yutma; güvenli varsayılanlarla veya anlamlı hata yakalama ile yönet.
@@ -37,6 +37,7 @@ PR açmadan önce ilgili komutları çalıştır ve hatasız tamamlandığını 
 ```bash
 # Android / Gradle:
 ./gradlew testDebugUnitTest lintDebug assembleDebug
+# CI ayrıca assembleRelease (R8/shrink) çalıştırır; sürüm öncesi onu da doğrula.
 ```
 
 ## 6. Pull Request ve Raporlama Kuralları

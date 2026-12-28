@@ -37,6 +37,7 @@ import com.lyldz.fasila.data.ResolvedLocation
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.SettingsStore
 import com.lyldz.fasila.data.Updater
+import com.lyldz.fasila.notify.Notifier
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -351,6 +352,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startFast() {
         viewModelScope.launch {
+            Notifier.cancelTransitionAlert(getApplication<Application>())
             repo.startFast(System.currentTimeMillis(), SessionEntity.SOURCE_APP)
             notifySync()
         }
@@ -358,6 +360,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun endFast(mood: FastingMood?, note: String?, offerUndo: Boolean = false) {
         viewModelScope.launch {
+            Notifier.cancelTransitionAlert(getApplication<Application>())
             val outcome = repo.endActiveFastWithOutcome(
                 endEpochMs = System.currentTimeMillis(),
                 mood = mood,
@@ -373,14 +376,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun undoLastFastEnd(outcome: EndFastOutcome) {
         viewModelScope.launch {
+            Notifier.cancelTransitionAlert(getApplication<Application>())
             if (repo.undoLastFastEnd(outcome)) {
                 notifySync()
+            } else {
+                _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_undo_failed))
             }
         }
     }
 
     fun stopEatingWindow() {
         viewModelScope.launch {
+            Notifier.cancelTransitionAlert(getApplication<Application>())
             repo.stopEatingWindow(System.currentTimeMillis())
             notifySync()
         }
@@ -390,6 +397,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val ok = repo.adjustActiveStart(newStartEpochMs)
             if (ok) {
+                Notifier.cancelTransitionAlert(getApplication<Application>())
                 notifySync()
             } else {
                 _effects.send(FasilaUiEffect.ShowMessage(R.string.edit_start_future_error))
@@ -404,6 +412,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         applyToCurrent: Boolean = false
     ) {
         viewModelScope.launch {
+            Notifier.cancelTransitionAlert(getApplication<Application>())
             repo.switchProtocol(protocol, customFastHours, customEatHours, applyToCurrent)
             if (protocol.isCircadian) {
                 FasilaApp.refreshCircadianLocationIfPermitted(getApplication(), force = true)
@@ -421,6 +430,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleRestDay(epochDay: Long, isRest: Boolean) {
         viewModelScope.launch {
+            Notifier.cancelTransitionAlert(getApplication<Application>())
             repo.toggleRestDay(epochDay, isRest)
             notifySync()
         }
@@ -440,9 +450,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updatePastFast(id: Long, startEpochMs: Long, endEpochMs: Long, mood: FastingMood?, note: String?) {
+    fun updatePastFast(
+        id: Long,
+        startEpochMs: Long,
+        endEpochMs: Long,
+        protocolId: String,
+        targetMinutes: Int,
+        mood: FastingMood?,
+        note: String?
+    ) {
         viewModelScope.launch {
-            repo.updatePastFast(id, startEpochMs, endEpochMs, mood, note)
+            repo.updatePastFast(id, startEpochMs, endEpochMs, protocolId, targetMinutes, mood, note)
             notifySync()
         }
     }
@@ -539,7 +557,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val app = getApplication<Application>()
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) { Backup.writeToUri(app, uri, json) }
-            val message = if (ok) R.string.msg_backup_exported else R.string.msg_backup_failed
+            val message = if (ok) R.string.msg_backup_exported else R.string.msg_backup_export_failed
             _effects.send(FasilaUiEffect.ShowMessage(message))
         }
     }
@@ -557,10 +575,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 false
             }
             if (ok) {
+                Notifier.cancelTransitionAlert(getApplication<Application>())
                 notifySync()
                 _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_backup_imported))
             } else {
-                _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_backup_failed))
+                _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_backup_import_failed))
             }
         }
     }
@@ -568,6 +587,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resetSettings() {
         viewModelScope.launch {
             repo.settingsStore.resetToDefaults(keepOnboarded = true)
+            // D-09: Aktif oturum sıfırlanan protokolle uyumsuzsa (ör. CIRCADIAN -> 16:8) protokolü/hedefi uyarla.
+            val reset = repo.settingsStore.current()
+            val active = repo.getActiveSession()
+            if (active != null && active.protocolId != reset.protocolId) {
+                repo.switchProtocol(reset.protocol, applyToCurrent = true)
+            }
+            Notifier.cancelTransitionAlert(getApplication<Application>())
             notifySync()
             _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_settings_reset))
         }

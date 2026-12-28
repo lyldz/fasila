@@ -10,6 +10,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 import java.time.ZoneId
 
 class FastingEngineAndPhaseTest {
@@ -97,5 +98,101 @@ class FastingEngineAndPhaseTest {
             sunriseOffsetMin = 0
         )
         assertTrue(circMin in 60..(24 * 60))
+    }
+
+    @Test
+    fun circadianTargetsUseRawSolarWindowWithExtremeOffsets() {
+        val zone = ZoneId.of("Europe/Istanbul")
+        val lat = 41.0082
+        val lon = 28.9784
+        val day = LocalDate.of(2026, 6, 21)
+        val sunsetOff = 120
+        val sunriseOff = -120
+        val solar = com.lyldz.fasila.core.SolarCalculator.calculate(day, lat, lon, zone)
+        val nextSolar = com.lyldz.fasila.core.SolarCalculator.calculate(day.plusDays(1), lat, lon, zone)
+        val adjustedSunset = solar.sunsetEpochMs + sunsetOff * 60_000L
+        val adjustedNextSunrise = nextSolar.sunriseEpochMs + sunriseOff * 60_000L
+        val windowMin = ((adjustedNextSunrise - adjustedSunset) / 60_000L).toInt()
+        // O-01 örneği: İstanbul 21 Haziran, sunset +120 / sunrise -120 -> 292 dk (8 saat tabanı yok).
+        assertEquals(292, windowMin)
+        assertTrue(adjustedNextSunrise < adjustedSunset + 8 * hourMs)
+
+        val schedule = com.lyldz.fasila.core.SolarCalculator.scheduleAt(
+            nowEpochMs = adjustedSunset + 60_000L,
+            latitude = lat,
+            longitude = lon,
+            zoneId = zone,
+            sunsetOffsetMin = sunsetOff,
+            sunriseOffsetMin = sunriseOff,
+        )
+        assertTrue(schedule.isCurrentlyFastingWindow)
+        assertEquals(adjustedSunset, schedule.windowStartMs)
+        assertEquals(adjustedNextSunrise, schedule.windowEndMs)
+        assertEquals(windowMin, ((schedule.windowEndMs - schedule.windowStartMs) / 60_000L).toInt())
+
+        // Gece başlangıcında hedef = aynı pencerenin bitişi; FastingEngine ile aynı süre.
+        assertEquals(
+            adjustedNextSunrise,
+            com.lyldz.fasila.core.SolarCalculator.nextFastingTargetMs(
+                adjustedSunset, lat, lon, zone,
+                sunriseOffsetMin = sunriseOff, sunsetOffsetMin = sunsetOff,
+            ),
+        )
+        assertEquals(
+            windowMin,
+            FastingEngine.targetMinutesForFast(
+                protocol = FastingProtocol.CIRCADIAN,
+                customFastHours = 16,
+                startEpochMs = adjustedSunset,
+                latitude = lat,
+                longitude = lon,
+                zoneId = zone,
+                sunriseOffsetMin = sunriseOff,
+                sunsetOffsetMin = sunsetOff,
+            ),
+        )
+
+        // Gündüz: nextFastingTargetMs sıradaki gece penceresinin bitişini (ertesi gün doğuşu), nextEatingTargetMs bugünkü gün batımını verir.
+        val dayNoon = day.atTime(13, 0).atZone(zone).toInstant().toEpochMilli()
+        assertEquals(
+            adjustedNextSunrise,
+            com.lyldz.fasila.core.SolarCalculator.nextFastingTargetMs(
+                dayNoon, lat, lon, zone,
+                sunriseOffsetMin = sunriseOff, sunsetOffsetMin = sunsetOff,
+            ),
+        )
+        assertEquals(
+            adjustedSunset,
+            com.lyldz.fasila.core.SolarCalculator.nextEatingTargetMs(
+                dayNoon, lat, lon, zone,
+                sunsetOffsetMin = sunsetOff, sunriseOffsetMin = sunriseOff,
+            ),
+        )
+
+        // Gece: nextEatingTargetMs sıradaki yeme penceresinin bitişini (ertesi gün batımı) verir.
+        val tomorrowAdjustedSunset =
+            com.lyldz.fasila.core.SolarCalculator.calculate(day.plusDays(1), lat, lon, zone).sunsetEpochMs +
+                sunsetOff * 60_000L
+        assertEquals(
+            tomorrowAdjustedSunset,
+            com.lyldz.fasila.core.SolarCalculator.nextEatingTargetMs(
+                adjustedSunset + 60_000L, lat, lon, zone,
+                sunsetOffsetMin = sunsetOff, sunriseOffsetMin = sunriseOff,
+            ),
+        )
+        val eatWindowMin = ((tomorrowAdjustedSunset - adjustedNextSunrise) / 60_000L).toInt()
+        assertEquals(
+            eatWindowMin,
+            FastingEngine.targetMinutesForEating(
+                protocol = FastingProtocol.CIRCADIAN,
+                customEatHours = 12,
+                startEpochMs = adjustedNextSunrise,
+                latitude = lat,
+                longitude = lon,
+                zoneId = zone,
+                sunsetOffsetMin = sunsetOff,
+                sunriseOffsetMin = sunriseOff,
+            ),
+        )
     }
 }

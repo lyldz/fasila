@@ -10,6 +10,8 @@ import com.lyldz.fasila.data.FasilaSettings
 import com.lyldz.fasila.data.RestDayEntity
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.ThemeMode
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,6 +20,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsAndBackupTest {
+
+    private fun payloadJson(
+        sessions: JSONArray = JSONArray(),
+        restDays: JSONArray = JSONArray(),
+        settings: JSONObject = JSONObject()
+    ): String =
+        JSONObject()
+            .put("app", "fasila")
+            .put("schemaVersion", 1)
+            .put("settings", settings)
+            .put("sessions", sessions)
+            .put("restDays", restDays)
+            .toString()
 
     @Test
     fun settingsSanitizedClampsExtremeAndInvalidValues() {
@@ -140,11 +155,15 @@ class SettingsAndBackupTest {
         assertFalse(restored.settings.autoUpdateCheck)
         assertTrue(restored.settings.eatEndReminderEnabled)
         assertEquals(15, restored.settings.eatEndReminderMinutes)
-        assertTrue(restored.settings.autoBackupEnabled)
-        assertEquals(
-            "content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FFasila",
-            restored.settings.autoBackupTreeUri
-        )
+        // Cihaza özel alanlar dışa aktarılmaz ve içe aktarımda varsayılana döner.
+        assertFalse(restored.settings.autoBackupEnabled)
+        assertEquals("", restored.settings.autoBackupTreeUri)
+        assertEquals(0L, restored.settings.lastAutoBackupOkMs)
+        assertEquals(0L, restored.settings.lastAutoBackupAttemptMs)
+        assertEquals("", restored.settings.lastAutoBackupError)
+        assertEquals(-1L, restored.settings.lastAlertedSessionId)
+        assertEquals(0L, restored.settings.lastAlertedTargetMs)
+        assertEquals(0L, restored.settings.circadianSkippedUntilMs)
         assertEquals(2, restored.sessions.size)
         assertEquals("Rahat geçti", restored.sessions[0].note)
         assertNull(restored.sessions[1].endEpochMs)
@@ -198,5 +217,186 @@ class SettingsAndBackupTest {
              "sessions":[{"startEpochMs":1700000000000,"endEpochMs":1699999999999}]}
         """.trimIndent()
         assertNull(Backup.importJson(backup))
+    }
+
+    @Test
+    fun settingsSanitizedCleansDeviceSpecificBackupAndAlertFields() {
+        val dirty = FasilaSettings(
+            lastAutoBackupOkMs = -5L,
+            lastAutoBackupAttemptMs = -7L,
+            lastAutoBackupError = "permission<script>alert(1)</script>",
+            lastAlertedSessionId = -99L,
+            lastAlertedTargetMs = -3L
+        ).sanitized()
+        assertEquals(0L, dirty.lastAutoBackupOkMs)
+        assertEquals(0L, dirty.lastAutoBackupAttemptMs)
+        assertEquals("", dirty.lastAutoBackupError)
+        assertEquals(-1L, dirty.lastAlertedSessionId)
+        assertEquals(0L, dirty.lastAlertedTargetMs)
+        assertEquals("write", FasilaSettings(lastAutoBackupError = " write ").sanitized().lastAutoBackupError)
+        assertEquals("permission", FasilaSettings(lastAutoBackupError = "permission").sanitized().lastAutoBackupError)
+    }
+
+    @Test
+    fun backupDoesNotExportDeviceSpecificFields() {
+        val settings = FasilaSettings(
+            autoBackupEnabled = true,
+            autoBackupTreeUri = "content://device/tree",
+            lastAutoBackupOkMs = 111L,
+            lastAutoBackupAttemptMs = 222L,
+            lastAutoBackupError = "write",
+            lastAlertedSessionId = 333L,
+            lastAlertedTargetMs = 444L,
+            circadianSkippedUntilMs = 555L
+        )
+        val json = Backup.exportJson(settings, emptyList(), emptyList(), exportedAtMs = 1_700_000_000_000L)
+        for (key in listOf(
+            "autoBackupEnabled", "autoBackupTreeUri", "lastAutoBackupOkMs",
+            "lastAutoBackupAttemptMs", "lastAutoBackupError", "lastAlertedSessionId",
+            "lastAlertedTargetMs", "circadianSkippedUntilMs"
+        )) {
+            assertFalse("Cihaza özel alan export edilmemeli: $key", json.contains("\"$key\""))
+        }
+    }
+
+    @Test
+    fun backupRejectsFutureSessionsAndExcessiveEntryCounts() {
+        val nowMs = 1_700_000_000_000L
+        val futureEnd = payloadJson(
+            sessions = JSONArray().put(
+                JSONObject().put("startEpochMs", nowMs - 3_600_000L).put("endEpochMs", nowMs + 1L)
+            )
+        )
+        assertNull(Backup.importJson(futureEnd, nowMs = nowMs))
+        val futureStart = payloadJson(
+            sessions = JSONArray().put(
+                JSONObject().put("startEpochMs", nowMs + 1L).put("endEpochMs", JSONObject.NULL)
+            )
+        )
+        assertNull(Backup.importJson(futureStart, nowMs = nowMs))
+        val atNow = payloadJson(
+            sessions = JSONArray().put(
+                JSONObject().put("startEpochMs", nowMs - 3_600_000L).put("endEpochMs", nowMs)
+            )
+        )
+        assertNotNull(Backup.importJson(atNow, nowMs = nowMs))
+
+        val tooManySessions = JSONArray()
+        repeat(Backup.MAX_SESSIONS + 1) { i ->
+            tooManySessions.put(
+                JSONObject().put("startEpochMs", 1_000L + i).put("endEpochMs", 2_000L + i)
+            )
+        }
+        assertNull(Backup.importJson(payloadJson(sessions = tooManySessions), nowMs = nowMs))
+
+        val tooManyRestDays = JSONArray()
+        repeat(Backup.MAX_REST_DAYS + 1) { i ->
+            tooManyRestDays.put(JSONObject().put("epochDay", i.toLong()))
+        }
+        assertNull(Backup.importJson(payloadJson(restDays = tooManyRestDays), nowMs = nowMs))
+    }
+
+    @Test
+    fun backupRequiresAllSectionsEvenWhenTheyAreEmpty() {
+        assertNull(Backup.importJson("{}"))
+        assertNull(Backup.importJson("""{"app":"fasila","schemaVersion":1,"settings":{}}"""))
+        assertNull(Backup.importJson("""{"app":"fasila","schemaVersion":1,"sessions":[],"restDays":[]}"""))
+        assertNull(Backup.importJson("""{"app":"fasila","schemaVersion":1,"settings":{},"sessions":{},"restDays":[]}"""))
+        assertNull(Backup.importJson("""{"app":"fasila","schemaVersion":1,"settings":{},"sessions":[],"restDays":null}"""))
+
+        val emptyBackup = Backup.exportJson(FasilaSettings(), emptyList(), emptyList())
+        val restored = Backup.importJson(emptyBackup)
+        assertNotNull(restored)
+        assertTrue(restored!!.sessions.isEmpty())
+        assertTrue(restored.restDays.isEmpty())
+    }
+
+    @Test
+    fun backupRejectsInvalidSessionEndInsteadOfRestoringAnActiveSession() {
+        val invalidSessions = listOf(
+            """{"startEpochMs":2000,"endEpochMs":1000}""",
+            """{"startEpochMs":2000,"endEpochMs":2000}""",
+            """{"startEpochMs":2000,"endEpochMs":"invalid"}""",
+            """{"startEpochMs":2000}"""
+        )
+        for (session in invalidSessions) {
+            val backup = """{"app":"fasila","schemaVersion":1,"settings":{},"sessions":[$session],"restDays":[]}"""
+            assertNull(session, Backup.importJson(backup))
+        }
+    }
+
+    @Test
+    fun backupRejectsDuplicateRestDays() {
+        val duplicate = """{"app":"fasila","schemaVersion":1,"settings":{},"sessions":[],"restDays":[{"epochDay":20500},{"epochDay":20500}]}"""
+        assertNull(Backup.importJson(duplicate))
+        val distinct = """{"app":"fasila","schemaVersion":1,"settings":{},"sessions":[],"restDays":[{"epochDay":20500},{"epochDay":20501}]}"""
+        assertNotNull(Backup.importJson(distinct))
+    }
+
+    @Test
+    fun backupRecomputesCompletedTargetFromDurationAndTarget() {
+        val nowMs = 1_700_000_000_000L
+        val hourMs = 3_600_000L
+        val sessions = JSONArray()
+            .put(
+                // 4 saatlik kayıt 16:8 hedefiyle "tamamlandı" diye işaretlenmiş olsa bile tamamlanmamış sayılır.
+                JSONObject()
+                    .put("startEpochMs", nowMs - 4 * hourMs)
+                    .put("endEpochMs", nowMs)
+                    .put("targetMinutes", 960)
+                    .put("protocolId", "16:8")
+                    .put("completedTarget", true)
+            )
+            .put(
+                // 16 saatlik kayıt 16:8 hedefiyle "tamamlanmadı" işaretlenmiş olsa bile tamamlanmış sayılır.
+                JSONObject()
+                    .put("startEpochMs", nowMs - 16 * hourMs)
+                    .put("endEpochMs", nowMs)
+                    .put("targetMinutes", 960)
+                    .put("protocolId", "16:8")
+                    .put("completedTarget", false)
+            )
+            .put(
+                // 36s hedefi (2160 dk) 16 saatte tamamlanmaz.
+                JSONObject()
+                    .put("startEpochMs", nowMs - 16 * hourMs)
+                    .put("endEpochMs", nowMs)
+                    .put("targetMinutes", 2160)
+                    .put("protocolId", "36s")
+                    .put("completedTarget", true)
+            )
+        val restored = Backup.importJson(payloadJson(sessions = sessions), nowMs = nowMs)
+        assertNotNull(restored)
+        assertEquals(3, restored!!.sessions.size)
+        assertFalse(restored.sessions[0].completedTarget)
+        assertTrue(restored.sessions[1].completedTarget)
+        assertFalse(restored.sessions[2].completedTarget)
+    }
+
+    @Test
+    fun backupResetsCircadianSkipAndDeviceStateEvenIfPayloadContainsThem() {
+        val nowMs = 1_700_000_000_000L
+        val settings = JSONObject()
+            .put("protocolId", "CIRCADIAN")
+            .put("autoBackupEnabled", true)
+            .put("autoBackupTreeUri", "content://other-device/tree")
+            .put("lastAutoBackupOkMs", 5L)
+            .put("lastAutoBackupAttemptMs", 6L)
+            .put("lastAutoBackupError", "permission")
+            .put("lastAlertedSessionId", 7L)
+            .put("lastAlertedTargetMs", 8L)
+            .put("circadianSkippedUntilMs", Long.MAX_VALUE)
+        val restored = Backup.importJson(payloadJson(settings = settings), nowMs = nowMs)
+        assertNotNull(restored)
+        val s = restored!!.settings
+        assertFalse(s.autoBackupEnabled)
+        assertEquals("", s.autoBackupTreeUri)
+        assertEquals(0L, s.lastAutoBackupOkMs)
+        assertEquals(0L, s.lastAutoBackupAttemptMs)
+        assertEquals("", s.lastAutoBackupError)
+        assertEquals(-1L, s.lastAlertedSessionId)
+        assertEquals(0L, s.lastAlertedTargetMs)
+        assertTrue(s.circadianSkippedUntilMs <= nowMs + Backup.MAX_SKIP_AHEAD_MS)
+        assertEquals(0L, s.circadianSkippedUntilMs)
     }
 }
