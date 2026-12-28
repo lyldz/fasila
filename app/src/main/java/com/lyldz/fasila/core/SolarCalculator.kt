@@ -50,6 +50,7 @@ data class TwilightTimes(
 object SolarCalculator {
 
     private const val ZENITH_DEG = 90.833 // Resmi atmosferik kırılma + güneş yarıçapı
+    private const val MIN_WINDOW_MS = 60_000L
 
     fun calculate(
         date: LocalDate,
@@ -59,42 +60,42 @@ object SolarCalculator {
     ): SolarTimes {
         val lat = latitude.coerceIn(-89.9, 89.9)
         val lon = longitude.coerceIn(-180.0, 180.0)
+        if (!lat.isFinite() || !lon.isFinite()) {
+            return fallbackSolarTimes(date, zoneId)
+        }
 
-        var sunriseMs: Long? = null
-        var sunsetMs: Long? = null
-        var fallbackUsed = false
-
-        // Farklı saat dilimlerinde UTC gün taşmalarını kapsamak için [-1, 0, +1] gün taranır.
-        for (offset in -1L..1L) {
+        // Yerel gün değişiminde ve saat dilimi/boylam uyumsuzluklarında gün batımı ile gün doğumu
+        // farklı UTC günlerine düşebilir. Aynı UTC gününe ait (güneş öğlesi çifti) olayları
+        // birlikte değerlendirip yerel öğle günü [date] olan çifti seç. Böylece olayların biri
+        // düşerken diğeri fallback'e karışmaz ve gün batımı yapay olarak ertesi güne taşınmaz.
+        for (offset in listOf(0L, -1L, 1L, -2L, 2L)) {
             val utcDate = date.plusDays(offset)
-            val sr = computeEventMs(utcDate, lat, lon, isSunrise = true)
-            val ss = computeEventMs(utcDate, lat, lon, isSunrise = false)
-            if (sr == null || ss == null) {
-                fallbackUsed = true
-                continue
+            val sr = computeEventMs(utcDate, lat, lon, isSunrise = true) ?: continue
+            val ss = computeEventMs(utcDate, lat, lon, isSunrise = false) ?: continue
+            if (ss <= sr) continue
+            val midpoint = sr + (ss - sr) / 2L
+            val solarLocalDate = Instant.ofEpochMilli(midpoint).atZone(zoneId).toLocalDate()
+            if (solarLocalDate == date) {
+                return SolarTimes(
+                    date = date,
+                    sunriseEpochMs = sr,
+                    sunsetEpochMs = ss,
+                    isPolarFallback = false
+                )
             }
-            val srLocal = Instant.ofEpochMilli(sr).atZone(zoneId).toLocalDate()
-            val ssLocal = Instant.ofEpochMilli(ss).atZone(zoneId).toLocalDate()
-            if (srLocal == date && sunriseMs == null) sunriseMs = sr
-            if (ssLocal == date && sunsetMs == null) sunsetMs = ss
         }
 
-        if (sunriseMs == null || sunsetMs == null) {
-            fallbackUsed = true
-            val noonFallback = date.atTime(12, 0).atZone(zoneId).toInstant().toEpochMilli()
-            sunriseMs = sunriseMs ?: (noonFallback - 6 * 3_600_000L)
-            sunsetMs = sunsetMs ?: (noonFallback + 6 * 3_600_000L)
-        }
+        // Kutup günü/gecesi veya olağan dışı koordinat: yerel öğleye göre simetrik 06:00-18:00.
+        return fallbackSolarTimes(date, zoneId)
+    }
 
-        if (sunsetMs <= sunriseMs) {
-            sunsetMs = sunriseMs + 12 * 3_600_000L
-        }
-
+    private fun fallbackSolarTimes(date: LocalDate, zoneId: ZoneId): SolarTimes {
+        val noonFallback = date.atTime(12, 0).atZone(zoneId).toInstant().toEpochMilli()
         return SolarTimes(
             date = date,
-            sunriseEpochMs = sunriseMs,
-            sunsetEpochMs = sunsetMs,
-            isPolarFallback = fallbackUsed
+            sunriseEpochMs = noonFallback - 6 * 3_600_000L,
+            sunsetEpochMs = noonFallback + 6 * 3_600_000L,
+            isPolarFallback = true
         )
     }
 
@@ -111,50 +112,65 @@ object SolarCalculator {
         sunriseOffsetMin: Int = 0
     ): CircadianSchedule {
         val today = Instant.ofEpochMilli(nowEpochMs).atZone(zoneId).toLocalDate()
-        val yesterdaySolar = calculate(today.minusDays(1), latitude, longitude, zoneId)
-        val todaySolar = calculate(today, latitude, longitude, zoneId)
-        val tomorrowSolar = calculate(today.plusDays(1), latitude, longitude, zoneId)
-
         val sunsetOffMs = sunsetOffsetMin.coerceIn(-120, 120) * 60_000L
         val sunriseOffMs = sunriseOffsetMin.coerceIn(-120, 120) * 60_000L
 
-        val prevSunset = yesterdaySolar.sunsetEpochMs + sunsetOffMs
+        val todaySolar = calculate(today, latitude, longitude, zoneId)
         val todaySunrise = todaySolar.sunriseEpochMs + sunriseOffMs
         val todaySunset = todaySolar.sunsetEpochMs + sunsetOffMs
-        val nextSunrise = tomorrowSolar.sunriseEpochMs + sunriseOffMs
 
-        return when {
-            nowEpochMs < todaySunrise -> {
-                // Gece yarısı sonrası, henüz gün doğmadı: dünkü gün batımından bugünkü gün doğumuna oruç
-                CircadianSchedule(
-                    isCurrentlyFastingWindow = true,
-                    windowStartMs = prevSunset.coerceAtMost(todaySunrise - 60_000L),
-                    windowEndMs = todaySunrise,
-                    todaySunriseMs = todaySunrise,
-                    todaySunsetMs = todaySunset
-                )
+        // Gün doğumu -> gün batımı (yeme) ve gün batımı -> ertesi gün doğuşu (oruç) sınırlarını
+        // kronolojik, en az 1 dakika aralıklı bir zincir olarak kur. Ofsetler veya sub-polar kısa
+        // gece/gündüz pencereleri sınırları ters çevirse bile pencere now'u içerir ve start <= now.
+        val boundaries = ArrayList<Pair<Long, Boolean>>(16)
+        var previous: Long? = null
+        for (offset in -3L..3L) {
+            val solar = if (offset == 0L) todaySolar else calculate(today.plusDays(offset), latitude, longitude, zoneId)
+            val rawSunrise = solar.sunriseEpochMs + sunriseOffMs
+            val rawSunset = solar.sunsetEpochMs + sunsetOffMs
+            val sunriseBoundary = if (previous == null) rawSunrise
+            else maxOf(rawSunrise, previous + MIN_WINDOW_MS)
+            val sunsetBoundary = maxOf(rawSunset, sunriseBoundary + MIN_WINDOW_MS)
+            boundaries.add(sunriseBoundary to false)
+            boundaries.add(sunsetBoundary to true)
+            previous = sunsetBoundary
+        }
+
+        var index = -1
+        for (i in boundaries.indices) {
+            if (boundaries[i].first <= nowEpochMs) index = i else break
+        }
+
+        val startMs: Long
+        val endMs: Long
+        val fasting: Boolean
+        when {
+            index < 0 -> {
+                val first = boundaries.first().first
+                startMs = minOf(first - MIN_WINDOW_MS, nowEpochMs - MIN_WINDOW_MS)
+                endMs = first
+                fasting = !boundaries.first().second
             }
-            nowEpochMs < todaySunset -> {
-                // Gün doğumu ile gün batımı arası: gündüz yeme penceresi
-                CircadianSchedule(
-                    isCurrentlyFastingWindow = false,
-                    windowStartMs = todaySunrise,
-                    windowEndMs = todaySunset.coerceAtLeast(todaySunrise + 60_000L),
-                    todaySunriseMs = todaySunrise,
-                    todaySunsetMs = todaySunset
-                )
+            index == boundaries.lastIndex -> {
+                val last = boundaries.last()
+                startMs = minOf(last.first, nowEpochMs)
+                endMs = maxOf(last.first + MIN_WINDOW_MS, nowEpochMs + MIN_WINDOW_MS)
+                fasting = last.second
             }
             else -> {
-                // Gün batımı sonrası: bugünkü gün batımından yarınki gün doğumuna oruç
-                CircadianSchedule(
-                    isCurrentlyFastingWindow = true,
-                    windowStartMs = todaySunset,
-                    windowEndMs = nextSunrise.coerceAtLeast(todaySunset + 60_000L),
-                    todaySunriseMs = todaySunrise,
-                    todaySunsetMs = todaySunset
-                )
+                startMs = boundaries[index].first
+                endMs = boundaries[index + 1].first
+                fasting = boundaries[index].second
             }
         }
+
+        return CircadianSchedule(
+            isCurrentlyFastingWindow = fasting,
+            windowStartMs = startMs,
+            windowEndMs = endMs,
+            todaySunriseMs = todaySunrise,
+            todaySunsetMs = todaySunset
+        )
     }
 
     /**
@@ -357,6 +373,9 @@ object SolarCalculator {
 
     /** Güneş öğlesi (güneşin meridyenden geçtiği an); her enlemde tanımlıdır. */
     fun solarNoonMs(date: LocalDate, longitude: Double, zoneId: ZoneId): Long {
+        if (!longitude.isFinite()) {
+            return date.atTime(12, 0).atZone(zoneId).toInstant().toEpochMilli()
+        }
         val lon = longitude.coerceIn(-180.0, 180.0)
         return pickForLocalDate(date, zoneId) { computeSolarNoonMs(it, lon) }
             ?: computeSolarNoonMs(date, lon)
@@ -382,8 +401,8 @@ object SolarCalculator {
 
     /** Anlık güneş yüksekliği (derece, geometrik; kırılma düzeltmesi yok). */
     fun solarElevationDeg(epochMs: Long, latitude: Double, longitude: Double): Double {
-        val lat = latitude.coerceIn(-89.9, 89.9)
-        val lon = longitude.coerceIn(-180.0, 180.0)
+        val lat = if (latitude.isFinite()) latitude.coerceIn(-89.9, 89.9) else 0.0
+        val lon = if (longitude.isFinite()) longitude.coerceIn(-180.0, 180.0) else 0.0
         val jd = epochMs / 86_400_000.0 + 2440587.5
         val pos = sunPosition(jd)
         val minuteOfDayUtc = ((epochMs % 86_400_000L) + 86_400_000L) % 86_400_000L / 60_000.0
@@ -391,7 +410,8 @@ object SolarCalculator {
         val haRad = Math.toRadians(trueSolarTime / 4.0 - 180.0)
         val latRad = Math.toRadians(lat)
         val sinElev = sin(latRad) * sin(pos.declRad) + cos(latRad) * cos(pos.declRad) * cos(haRad)
-        return Math.toDegrees(kotlin.math.asin(sinElev.coerceIn(-1.0, 1.0)))
+        val elevation = Math.toDegrees(kotlin.math.asin(sinElev.coerceIn(-1.0, 1.0)))
+        return if (elevation.isFinite()) elevation else 0.0
     }
 
     private fun normalizeDeg(deg: Double): Double {

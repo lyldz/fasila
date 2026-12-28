@@ -72,8 +72,14 @@ object Backup {
         }
         return runCatching {
             val root = JSONObject(raw)
-            if (root.getString("app") != "fasila") return null
-            val schema = root.getInt("schemaVersion")
+            if (root.optStringOrNull("app") != "fasila") return null
+            val schema = when (val rawSchema = root.opt("schemaVersion")) {
+                is Int -> rawSchema
+                is Long -> if (rawSchema in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) rawSchema.toInt() else null
+                is Short -> rawSchema.toInt()
+                is Byte -> rawSchema.toInt()
+                else -> null
+            }
             if (schema != SCHEMA_VERSION) return null
 
             val settingsObj = root.getJSONObject("settings")
@@ -107,14 +113,14 @@ object Backup {
                     activeSeen = true
                 }
                 val targetMin = obj.optInt("targetMinutes", 16 * 60).coerceIn(60, 168 * 60)
-                val proto = FastingProtocol.fromId(obj.optString("protocolId")).id
-                val phaseType = if (obj.optString("phaseType") == SessionKind.EATING.name) {
+                val proto = FastingProtocol.fromId(obj.optStringOrNull("protocolId")).id
+                val phaseType = if (obj.optStringOrNull("phaseType") == SessionKind.EATING.name) {
                     SessionKind.EATING.name
                 } else {
                     SessionKind.FASTING.name
                 }
-                val mood = FastingMood.fromId(obj.optString("mood"))?.id
-                val note = obj.optString("note", "").trim().take(300).ifEmpty { null }
+                val mood = FastingMood.fromId(obj.optStringOrNull("mood"))?.id
+                val note = obj.optStringOrNull("note")?.trim()?.take(300)?.ifEmpty { null }
                 // Tamamlanma bayrağı JSON'a güvenilmeden süre/hedeften yeniden hesaplanır.
                 val completedTarget = if (end != null) {
                     (end - start) >= targetMin * 60_000L
@@ -145,7 +151,7 @@ object Backup {
                 val epochDay = obj.getLong("epochDay")
                 if (epochDay !in LocalDate.MIN.toEpochDay()..LocalDate.MAX.toEpochDay()) return null
                 if (!seenDays.add(epochDay)) return null
-                val note = obj.optString("note", "").trim().take(200).ifEmpty { null }
+                val note = obj.optStringOrNull("note")?.trim()?.take(200)?.ifEmpty { null }
                 val createdAt = obj.optLong("createdAtMs", nowMs).coerceAtLeast(1L)
                 restDays.add(RestDayEntity(epochDay = epochDay, note = note, createdAtMs = createdAt))
             }
@@ -218,20 +224,20 @@ object Backup {
     private fun settingsFromJson(obj: JSONObject): FasilaSettings {
         val d = FasilaSettings()
         return FasilaSettings(
-            protocolId = obj.optString("protocolId", d.protocolId),
+            protocolId = obj.optStringSafe("protocolId", d.protocolId),
             customFastHours = obj.optInt("customFastHours", d.customFastHours),
             customEatHours = obj.optInt("customEatHours", d.customEatHours),
             autoEatingWindow = obj.optBoolean("autoEatingWindow", d.autoEatingWindow),
-            streakRuleId = obj.optString("streakRuleId", d.streakRuleId),
+            streakRuleId = obj.optStringSafe("streakRuleId", d.streakRuleId),
             useGpsLocation = obj.optBoolean("useGpsLocation", d.useGpsLocation),
-            cityName = obj.optString("cityName", d.cityName),
+            cityName = obj.optStringSafe("cityName", d.cityName),
             latitude = obj.optDouble("latitude", d.latitude),
             longitude = obj.optDouble("longitude", d.longitude),
             sunsetOffsetMin = obj.optInt("sunsetOffsetMin", d.sunsetOffsetMin),
             sunriseOffsetMin = obj.optInt("sunriseOffsetMin", d.sunriseOffsetMin),
             fullScreenOnFastEnd = obj.optBoolean("fullScreenOnFastEnd", d.fullScreenOnFastEnd),
             fullScreenOnEatEnd = obj.optBoolean("fullScreenOnEatEnd", d.fullScreenOnEatEnd),
-            alertSoundModeId = obj.optString("alertSoundModeId", d.alertSoundModeId),
+            alertSoundModeId = obj.optStringSafe("alertSoundModeId", d.alertSoundModeId),
             ongoingNotificationEnabled = obj.optBoolean("ongoingNotificationEnabled", d.ongoingNotificationEnabled),
             ongoingCountdownMode = obj.optBoolean("ongoingCountdownMode", d.ongoingCountdownMode),
             phaseNotificationsEnabled = obj.optBoolean("phaseNotificationsEnabled", d.phaseNotificationsEnabled),
@@ -239,7 +245,7 @@ object Backup {
             snoozeMinutes = obj.optInt("snoozeMinutes", d.snoozeMinutes),
             fullScreenKeepScreenSec = obj.optInt("fullScreenKeepScreenSec", d.fullScreenKeepScreenSec),
             fullScreenAutoCloseMin = obj.optInt("fullScreenAutoCloseMin", d.fullScreenAutoCloseMin),
-            themeModeId = obj.optString("themeModeId", d.themeModeId),
+            themeModeId = obj.optStringSafe("themeModeId", d.themeModeId),
             showMoodAndNote = obj.optBoolean("showMoodAndNote", d.showMoodAndNote),
             autoUpdateCheck = obj.optBoolean("autoUpdateCheck", d.autoUpdateCheck),
             eatEndReminderEnabled = obj.optBoolean("eatEndReminderEnabled", d.eatEndReminderEnabled),
@@ -248,3 +254,13 @@ object Backup {
         )
     }
 }
+
+/**
+ * AOSP org.json'da optString(key, fallback) JSON null için "null" literal'ı döndürebilir.
+ * Null/eksik alanları güvenle ayırt etmek için önce isNull kontrol edilir.
+ */
+internal fun JSONObject.optStringOrNull(key: String): String? =
+    if (isNull(key)) null else optString(key, "")
+
+internal fun JSONObject.optStringSafe(key: String, fallback: String): String =
+    if (isNull(key)) fallback else optString(key, fallback)

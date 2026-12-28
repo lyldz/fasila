@@ -95,8 +95,14 @@ data class FasilaSettings(
         val validRule = StreakRule.fromId(streakRuleId).id
         val validTheme = ThemeMode.fromId(themeModeId).id
         val validSoundMode = AlertSoundMode.fromId(alertSoundModeId).id
-        val safeLat = if (latitude.isFinite()) latitude.coerceIn(-89.9, 89.9) else TurkeyCities.defaultCity.latitude
-        val safeLon = if (longitude.isFinite()) longitude.coerceIn(-180.0, 180.0) else TurkeyCities.defaultCity.longitude
+        val safeLat = if (latitude.isFinite()) {
+            val v = latitude.coerceIn(-89.9, 89.9)
+            if (v == 0.0) 0.0 else v
+        } else TurkeyCities.defaultCity.latitude
+        val safeLon = if (longitude.isFinite()) {
+            val v = longitude.coerceIn(-180.0, 180.0)
+            if (v == 0.0) 0.0 else v
+        } else TurkeyCities.defaultCity.longitude
         val safeCity = cityName.trim().take(64).ifBlank { TurkeyCities.defaultCity.name }
         val safeTreeUri = autoBackupTreeUri.trim().take(2048)
         val safeBackupError = when (lastAutoBackupError.trim()) {
