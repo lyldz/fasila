@@ -28,21 +28,43 @@ object CircadianWeekCalculator {
         val today = Instant.ofEpochMilli(nowEpochMs).atZone(zoneId).toLocalDate()
         val sunsetOffMs = sunsetOffsetMin.coerceIn(-120, 120) * 60_000L
         val sunriseOffMs = sunriseOffsetMin.coerceIn(-120, 120) * 60_000L
+        // Önceki günü de hesapla ki ilk günün doğuşu önceki geceyle aynı sıra kuralına uysun.
         val solar =
-            (0..days).map { offset ->
+            (-1..days).map { offset ->
                 SolarCalculator.calculate(today.plusDays(offset.toLong()), latitude, longitude, zoneId)
             }
+
+        // scheduleAt ile aynı kural: sınırlar kronolojik ve her pencere en az 1 dakika.
+        // Sub-polar kısa gecelerde ofsetlerle ters dönen pencereler 0 dk/negatif olamaz.
+        val previousDay = solar[0]
+        val previousDaySunset = maxOf(
+            previousDay.sunsetEpochMs + sunsetOffMs,
+            previousDay.sunriseEpochMs + sunriseOffMs + 60_000L
+        )
+        var currentSunrise = maxOf(
+            solar[1].sunriseEpochMs + sunriseOffMs,
+            previousDaySunset + 60_000L
+        )
+
         return (0 until days).map { i ->
-            val sunrise = solar[i].sunriseEpochMs + sunriseOffMs
-            val sunset = solar[i].sunsetEpochMs + sunsetOffMs
-            val nextSunrise = solar[i + 1].sunriseEpochMs + sunriseOffMs
-            CircadianWeekDay(
-                date = solar[i].date,
-                sunriseEpochMs = sunrise,
+            val solarDay = solar[i + 1]
+            val sunset = maxOf(
+                solarDay.sunsetEpochMs + sunsetOffMs,
+                currentSunrise + 60_000L
+            )
+            val nextSunrise = maxOf(
+                solar[i + 2].sunriseEpochMs + sunriseOffMs,
+                sunset + 60_000L
+            )
+            val day = CircadianWeekDay(
+                date = solarDay.date,
+                sunriseEpochMs = currentSunrise,
                 sunsetEpochMs = sunset,
-                fastMinutes = ((nextSunrise - sunset) / 60_000L).coerceAtLeast(0L).toInt(),
+                fastMinutes = ((nextSunrise - sunset) / 60_000L).coerceAtLeast(1L).toInt(),
                 fastEndSunriseEpochMs = nextSunrise,
             )
+            currentSunrise = nextSunrise
+            day
         }
     }
 }

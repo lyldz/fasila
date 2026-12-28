@@ -50,63 +50,67 @@ class AlarmReceiver : BroadcastReceiver() {
 
         when (action) {
             AlertScheduler.ACTION_TRANSITION_ALARM -> {
-                val kind = TransitionKind.fromName(kindRaw)
-                val nowMs = System.currentTimeMillis()
-                val zone = ZoneId.systemDefault()
-                val activeBefore = dao.getActiveSession()
-                // Y-05: Uyarıyı göstermeden önce alarmın hâlâ aynı aktif oturuma ve hedefe ait
-                // olduğunu doğrula. Bayat/hayalet alarmda uyarı gösterilmez, yalnızca yüzeyler tazelenir.
-                val sessionMatches = sessionId <= 0L || activeBefore?.id == sessionId
-                val expectedTargetMs = activeBefore?.targetEpochMs(settings, zone)
-                val targetMatches = activeBefore != null &&
-                    targetMs > 0L &&
-                    expectedTargetMs != null &&
-                    abs(expectedTargetMs - targetMs) <= 2_000L
-                if (!sessionMatches || !targetMatches) {
+                // syncSystemSurfacesNow/maybeShowMissedAlert ile aynı kilit altında aktif oturumu
+                // okuyup uyarıyı göster ve işareti yaz; eşzamanlı sync çift geçiş uyarısı üretemez.
+                FasilaApp.withSurfaceSyncLock {
+                    val kind = TransitionKind.fromName(kindRaw)
+                    val nowMs = System.currentTimeMillis()
+                    val zone = ZoneId.systemDefault()
+                    val activeBefore = dao.getActiveSession()
+                    // Y-05: Uyarıyı göstermeden önce alarmın hâlâ aynı aktif oturuma ve hedefe ait
+                    // olduğunu doğrula. Bayat/hayalet alarmda uyarı gösterilmez, yalnızca yüzeyler tazelenir.
+                    val sessionMatches = sessionId <= 0L || activeBefore?.id == sessionId
+                    val expectedTargetMs = activeBefore?.targetEpochMs(settings, zone)
+                    val targetMatches = activeBefore != null &&
+                        targetMs > 0L &&
+                        expectedTargetMs != null &&
+                        abs(expectedTargetMs - targetMs) <= 2_000L
+                    if (!sessionMatches || !targetMatches) {
+                        if (settings.protocol.isCircadian) {
+                            repo.syncCircadianState(nowMs, zone)
+                        }
+                        return@withSurfaceSyncLock
+                    }
+                    val verifiedActive = activeBefore ?: return@withSurfaceSyncLock
+
+                    // Doğrulama sync'ten önce yapıldı; şimdi sirkadiyen geçişi işle, sonra göster.
                     if (settings.protocol.isCircadian) {
                         repo.syncCircadianState(nowMs, zone)
                     }
-                    FasilaApp.syncSystemSurfacesNow(appCtx)
-                    return
-                }
+                    val currentSettings = settingsStore.current()
+                    val todayEpoch = Instant.ofEpochMilli(nowMs).atZone(zone)
+                        .toLocalDate().toEpochDay()
+                    val isRestToday = dao.isRestDay(todayEpoch)
+                    val skipSunsetOnRest = currentSettings.protocol.isCircadian &&
+                        isRestToday &&
+                        kind == TransitionKind.CIRCADIAN_SUNSET
+                    val skipFastingAlert = currentSettings.protocol.isCircadian &&
+                        kind == TransitionKind.FAST_DONE &&
+                        nowMs < currentSettings.circadianSkippedUntilMs
 
-                // Doğrulama sync'ten önce yapıldı; şimdi sirkadiyen geçişi işle, sonra göster.
-                if (settings.protocol.isCircadian) {
-                    repo.syncCircadianState(nowMs, zone)
-                }
-                val currentSettings = settingsStore.current()
-                val todayEpoch = Instant.ofEpochMilli(nowMs).atZone(zone)
-                    .toLocalDate().toEpochDay()
-                val isRestToday = dao.isRestDay(todayEpoch)
-                val skipSunsetOnRest = currentSettings.protocol.isCircadian &&
-                    isRestToday &&
-                    kind == TransitionKind.CIRCADIAN_SUNSET
-                val skipFastingAlert = currentSettings.protocol.isCircadian &&
-                    kind == TransitionKind.FAST_DONE &&
-                    nowMs < currentSettings.circadianSkippedUntilMs
-
-                var shown = false
-                if (!skipSunsetOnRest && !skipFastingAlert) {
-                    shown = Notifier.showTransitionAlert(
-                        context = appCtx,
-                        settings = currentSettings,
-                        kind = kind,
-                        protocolId = FastingProtocol.fromId(protoRaw).id,
-                        startMs = startMs.takeIf { it > 0L } ?: nowMs,
-                        targetMs = targetMs.takeIf { it > 0L } ?: nowMs,
-                        cityName = city ?: currentSettings.cityName,
-                        sessionId = activeBefore?.id
-                    )
-                }
-                // Y-06: Normal alarm da uyarıyı gösterdiyse işaretle; tekrarlı kaçırılan uyarı çıkmaz.
-                // CIRCADIAN_SUNSET (yeme oturumu) işaretlemeyi ezmez; aksi hâlde aynı receiver'ın
-                // sonundaki maybeShowMissedAlert sabah orucu (FAST_DONE) için tekrar uyarı gösterir.
-                if (shown && kind != TransitionKind.CIRCADIAN_SUNSET) {
-                    settingsStore.update {
-                        it.copy(
-                            lastAlertedSessionId = activeBefore.id,
-                            lastAlertedTargetMs = targetMs
+                    var shown = false
+                    if (!skipSunsetOnRest && !skipFastingAlert) {
+                        shown = Notifier.showTransitionAlert(
+                            context = appCtx,
+                            settings = currentSettings,
+                            kind = kind,
+                            protocolId = FastingProtocol.fromId(protoRaw).id,
+                            startMs = startMs.takeIf { it > 0L } ?: nowMs,
+                            targetMs = targetMs.takeIf { it > 0L } ?: nowMs,
+                            cityName = city ?: currentSettings.cityName,
+                            sessionId = verifiedActive.id
                         )
+                    }
+                    // Y-06: Normal alarm da uyarıyı gösterdiyse işaretle; tekrarlı kaçırılan uyarı çıkmaz.
+                    // CIRCADIAN_SUNSET (yeme oturumu) işaretlemeyi ezmez; aksi hâlde aynı receiver'ın
+                    // sonundaki maybeShowMissedAlert sabah orucu (FAST_DONE) için tekrar uyarı gösterir.
+                    if (shown && kind != TransitionKind.CIRCADIAN_SUNSET) {
+                        settingsStore.update {
+                            it.copy(
+                                lastAlertedSessionId = verifiedActive.id,
+                                lastAlertedTargetMs = targetMs
+                            )
+                        }
                     }
                 }
                 FasilaApp.syncSystemSurfacesNow(appCtx)

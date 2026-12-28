@@ -518,30 +518,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshLocationFromGps(onResolved: ((ResolvedLocation) -> Unit)? = null) {
         gpsRequest?.cancel()
-        val token = LocationRequests.begin()
+        val token = LocationRequests.beginExplicit()
         gpsRequest = viewModelScope.launch {
-            val resolved = LocationHelper.fetchCurrentLocation(getApplication())
-            // Bu istekten sonra manuel seçim ya da başka (otomatik/açık) istek başladıysa sonuç eskidir: sessizce at.
-            if (!LocationRequests.isCurrent(token)) return@launch
-            if (resolved != null) {
-                var applied = false
-                repo.settingsStore.update {
-                    LocationRequests.commit(token, it) {
-                        applied = true
-                        it.copy(
-                            useGpsLocation = true,
-                            cityName = resolved.displayName,
-                            latitude = resolved.latitude,
-                            longitude = resolved.longitude
-                        )
+            try {
+                val resolved = LocationHelper.fetchCurrentLocation(getApplication())
+                // Bu istekten sonra manuel seçim ya da başka (otomatik/açık) istek başladıysa sonuç eskidir: sessizce at.
+                if (!LocationRequests.isCurrent(token)) return@launch
+                if (resolved != null) {
+                    var applied = false
+                    repo.settingsStore.update {
+                        LocationRequests.commit(token, it) {
+                            applied = true
+                            it.copy(
+                                useGpsLocation = true,
+                                cityName = resolved.displayName,
+                                latitude = resolved.latitude,
+                                longitude = resolved.longitude
+                            )
+                        }
                     }
+                    if (!applied) return@launch
+                    notifySync()
+                    onResolved?.invoke(resolved)
+                    _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_updated, resolved.displayName))
+                } else {
+                    _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_failed))
                 }
-                if (!applied) return@launch
-                notifySync()
-                onResolved?.invoke(resolved)
-                _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_updated, resolved.displayName))
-            } else {
-                _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_failed))
+            } finally {
+                LocationRequests.finishExplicit(token)
             }
         }
     }

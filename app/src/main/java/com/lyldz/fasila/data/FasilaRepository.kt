@@ -233,6 +233,11 @@ class FasilaRepository(
         val active = dao.getActiveSession() ?: return@locked false
         val now = System.currentTimeMillis()
         val validated = FastingEngine.validateRetroactiveStart(newStartEpochMs, now) ?: return@locked false
+        if (active.phaseType == SessionKind.FASTING.name &&
+            hasFastingOverlap(validated, active.endEpochMs ?: Long.MAX_VALUE, excludeId = active.id)
+        ) {
+            return@locked false
+        }
         val settings = settingsStore.current()
         val proto = FastingProtocol.fromId(active.protocolId)
         val newTarget = if (active.phaseType == SessionKind.FASTING.name) {
@@ -286,7 +291,13 @@ class FasilaRepository(
                 // Y-07: Eski oturum now'da kapanır; sync, latestEnd clamp sayesinde yeni oturumu now'dan
                 // (veya en azından eski bitişten) başlatır; geçmişe dönük çakışma oluşmaz.
                 val closeEndMs = nowMs.coerceAtLeast(active.startEpochMs + 1_000L)
-                dao.upsertSession(active.copy(endEpochMs = closeEndMs))
+                val switchedSettings = settingsStore.current()
+                val closedCompleted = if (active.phaseType == SessionKind.FASTING.name) {
+                    closeEndMs >= active.targetEpochMs(switchedSettings, zoneId)
+                } else {
+                    active.completedTarget
+                }
+                dao.upsertSession(active.copy(endEpochMs = closeEndMs, completedTarget = closedCompleted))
                 val syncNowMs = maxOf(nowMs, closeEndMs)
                 syncCircadianState(nowEpochMs = syncNowMs, zoneId = zoneId)
                 return@locked
@@ -436,12 +447,14 @@ class FasilaRepository(
         }
 
         // Y-07: Yeni oturum pencere başlangıcından değil, pencere içindeki en son biten oturumdan
-        // (veya en fazla now'dan) başlar; böylece eski/yeni oturumlar çakışmaz.
+        // (veya en fazla now'dan) başlar; böylece eski/yeni oturumlar çakışmaz. Bitmiş bir oturum
+        // now'un ötesine uzanıyorsa (saat kayması/gecikmeli kapanış) pencere zaten kapsanmıştır;
+        // aynı gece penceresinde çakışan ikinci bir oruç açma.
         val latestEnd = dao.latestEndedAtMs()
-        val startMs = if (latestEnd != null && latestEnd > sched.windowStartMs && latestEnd <= nowEpochMs) {
-            latestEnd
-        } else {
-            sched.windowStartMs
+        val startMs = when {
+            latestEnd == null || latestEnd <= sched.windowStartMs -> sched.windowStartMs
+            latestEnd <= nowEpochMs -> latestEnd
+            else -> return@locked finished != null
         }
         val targetMin = ((sched.windowEndMs - startMs) / 60_000L).toInt().coerceIn(60, 24 * 60)
         val nextKind = if (sched.isCurrentlyFastingWindow) SessionKind.FASTING else SessionKind.EATING

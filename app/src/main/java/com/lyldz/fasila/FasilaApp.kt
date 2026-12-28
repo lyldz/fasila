@@ -52,7 +52,10 @@ class FasilaApp : Application() {
         private const val AUTO_BACKUP_ERROR_WRITE = "write"
         /** Y-06: Kaçırılan geçiş uyarısı için telafi penceresi. */
         private const val MISSED_ALERT_WINDOW_MS = 12L * 3_600_000L
-        private val surfaceSyncMutex = Mutex()
+        internal val surfaceSyncMutex = Mutex()
+
+        internal suspend fun <T> withSurfaceSyncLock(block: suspend () -> T): T =
+            surfaceSyncMutex.withLock { block() }
 
         fun syncSystemSurfaces(context: Context) {
             val appCtx = context.applicationContext
@@ -69,7 +72,7 @@ class FasilaApp : Application() {
 
         suspend fun syncSystemSurfacesNow(context: Context) {
             val appCtx = context.applicationContext
-            surfaceSyncMutex.withLock {
+            withSurfaceSyncLock {
                 val settingsStore = SettingsStore(appCtx)
                 val dao = FasilaDatabase.get(appCtx).dao()
                 val repo = FasilaRepository(dao, settingsStore)
@@ -238,7 +241,8 @@ class FasilaApp : Application() {
                 if (!settings.onboarded || !settings.useGpsLocation) return@launch
                 if (!LocationHelper.hasLocationPermission(appCtx)) return@launch
 
-                val token = LocationRequests.begin()
+                // Açık kullanıcı GPS isteği sürerken arka plan yenilemesi başlamaz; onu iptal edemez.
+                val token = LocationRequests.beginAuto() ?: return@launch
                 val resolved = LocationHelper.fetchCurrentLocation(appCtx) ?: return@launch
                 // Beklerken manuel seçim ya da daha yeni bir istek başladıysa bu sonuç eskidir.
                 if (!LocationRequests.isCurrent(token)) return@launch
