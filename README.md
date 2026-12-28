@@ -205,7 +205,7 @@ Birleşik (merged) APK manifestinde Glance/WorkManager kaynaklı geçişli `WAKE
 
 ## Yol Haritası
 
-Açık/ileriye dönük bir yol haritası dosyası yoktur; yükseltme turlarının planı ve sonuçları kökteki [`UPGRADE_PLAN.md`](./UPGRADE_PLAN.md) dosyasında tutulur. `v0.6.0` dalındaki P0 bütçe dalgası (evre/7 gün tutarlılığı, sirkadiyen durum makinesi, geçmiş bütçesi, uyarı oturum güvenliği, yedek güveni, kilit ekranı/açılış) bu dosyada izlenir. Geliştirme geçmişi için [etiketlere](https://github.com/lyldz/fasila/tags) (`v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.4.1`, `v0.5.0`) ve commit geçmişine bakabilirsiniz.
+Açık/ileriye dönük bir yol haritası dosyası yoktur; yükseltme turlarının planı ve sonuçları kökteki [`UPGRADE_PLAN.md`](./UPGRADE_PLAN.md) dosyasında tutulur. `v0.6.0` (P0 bütünlük sürümü: evre/7 gün tutarlılığı, sirkadiyen durum makinesi, geçmiş bütçesi, uyarı oturum güvenliği, yedek güveni, kilit ekranı/açılış) bu dosyada izlenir. Yedek sağlığı/cihaz değişimi (F-01), çevrimdışı ilçe seçici (F-02) ve planlı mola günleri (F-03) `v0.7.0` planına bırakılmıştır. Geliştirme geçmişi için [etiketlere](https://github.com/lyldz/fasila/tags) (`v0.1.0`, `v0.2.0`, `v0.3.0`, `v0.4.0`, `v0.4.1`, `v0.5.0`, `v0.6.0`) ve commit geçmişine bakabilirsiniz.
 
 ## Lisans
 
