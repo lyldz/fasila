@@ -8,10 +8,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.lyldz.fasila.core.FastingProtocol
 import com.lyldz.fasila.core.SessionKind
 import com.lyldz.fasila.core.SolarCalculator
+import com.lyldz.fasila.data.AdjustStartResult
 import com.lyldz.fasila.data.FasilaDatabase
 import com.lyldz.fasila.data.FasilaRepository
 import com.lyldz.fasila.data.SessionEntity
 import com.lyldz.fasila.data.SettingsStore
+import com.lyldz.fasila.ui.adjustStartErrorRes
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -100,6 +102,65 @@ class TearScanRepositoryRegressionTest {
     }
 
     @Test
+    fun syncCircadianRecoversAfterFutureWindowEndPasses() = runBlocking {
+        val date = LocalDate.of(2026, 6, 15)
+        val windowStart = SolarCalculator.calculate(date, 39.9334, 32.8597, zone).sunsetEpochMs
+        val overlapEnd = windowStart + 60_000L
+        db.dao().upsertSession(
+            SessionEntity(
+                startEpochMs = windowStart,
+                endEpochMs = overlapEnd,
+                targetMinutes = 600,
+                protocolId = FastingProtocol.CIRCADIAN.id,
+                phaseType = SessionKind.EATING.name,
+                completedTarget = false,
+                source = SessionEntity.SOURCE_APP
+            )
+        )
+
+        assertFalse(repo.syncCircadianState(nowEpochMs = windowStart + 30_000L, zoneId = zone))
+        assertNull(repo.getActiveSession())
+
+        assertTrue(repo.syncCircadianState(nowEpochMs = windowStart + 120_000L, zoneId = zone))
+        val active = checkNotNull(repo.getActiveSession())
+        assertEquals(SessionKind.FASTING.name, active.phaseType)
+        assertEquals(overlapEnd, active.startEpochMs)
+
+        // Ertesi gün doğuşunda yeme, sonraki gün batımında yeniden oruç açılabilmeli.
+        val nextSolar = SolarCalculator.calculate(date.plusDays(1), 39.9334, 32.8597, zone)
+        assertTrue(repo.syncCircadianState(nowEpochMs = nextSolar.sunriseEpochMs + 10 * 60_000L, zoneId = zone))
+        assertEquals(SessionKind.EATING.name, repo.getActiveSession()!!.phaseType)
+        assertTrue(repo.syncCircadianState(nowEpochMs = nextSolar.sunsetEpochMs + hourMs, zoneId = zone))
+        val nextNight = checkNotNull(repo.getActiveSession())
+        assertEquals(SessionKind.FASTING.name, nextNight.phaseType)
+        assertEquals(nextSolar.sunsetEpochMs, nextNight.startEpochMs)
+    }
+
+    @Test
+    fun syncCircadianIsNotLockedByUnrelatedFutureSessionOutsideCurrentWindow() = runBlocking {
+        val date = LocalDate.of(2026, 6, 15)
+        val solar = SolarCalculator.calculate(date, 39.9334, 32.8597, zone)
+        val windowStart = solar.sunsetEpochMs
+        val unrelatedStart = windowStart + 3 * 86_400_000L
+        db.dao().upsertSession(
+            SessionEntity(
+                startEpochMs = unrelatedStart,
+                endEpochMs = unrelatedStart + hourMs,
+                targetMinutes = 600,
+                protocolId = FastingProtocol.CIRCADIAN.id,
+                phaseType = SessionKind.EATING.name,
+                completedTarget = false,
+                source = SessionEntity.SOURCE_APP
+            )
+        )
+
+        assertTrue(repo.syncCircadianState(nowEpochMs = windowStart + hourMs, zoneId = zone))
+        val active = checkNotNull(repo.getActiveSession())
+        assertEquals(SessionKind.FASTING.name, active.phaseType)
+        assertEquals(windowStart, active.startEpochMs)
+    }
+
+    @Test
     fun switchToCircadianApplyNowSetsCompletedTargetOnClosedFast() = runBlocking {
         store.update { it.copy(protocolId = FastingProtocol.P16_8.id) }
         val start = LocalDate.of(2026, 6, 15).atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
@@ -116,6 +177,32 @@ class TearScanRepositoryRegressionTest {
         val closed = db.dao().getAllSessions().first { it.startEpochMs == start }
         assertEquals(closeAt, closed.endEpochMs)
         assertTrue("17 saatlik 16:8 orucu hedefi doldurmuş olmalı", closed.completedTarget)
+    }
+
+    @Test
+    fun switchToCircadianApplyNowLeavesShortFastIncompleteAndEatingUnchanged() = runBlocking {
+        store.update { it.copy(protocolId = FastingProtocol.P16_8.id) }
+        val start = LocalDate.of(2026, 6, 15).atTime(18, 0).atZone(zone).toInstant().toEpochMilli()
+        repo.startFast(start, zoneId = zone)
+        val shortClose = start + 4 * hourMs
+        repo.switchProtocol(FastingProtocol.CIRCADIAN, applyToCurrent = true, zoneId = zone, nowMs = shortClose)
+        val shortClosed = db.dao().getAllSessions().first { it.startEpochMs == start }
+        assertEquals(shortClose, shortClosed.endEpochMs)
+        assertFalse("4 saatlik oruç 16:8 hedefini doldurmamış olmalı", shortClosed.completedTarget)
+
+        db.dao().clearSessions()
+        store.update { it.copy(protocolId = FastingProtocol.P16_8.id, autoEatingWindow = true) }
+        val now = (System.currentTimeMillis() / 60_000L) * 60_000L - 60_000L
+        repo.startFast(now - 4 * hourMs, zoneId = zone)
+        repo.endActiveFast(now, zoneId = zone)
+        val eating = checkNotNull(repo.getActiveSession())
+        assertEquals(SessionKind.EATING.name, eating.phaseType)
+        val eatClose = now + hourMs
+        repo.switchProtocol(FastingProtocol.CIRCADIAN, applyToCurrent = true, zoneId = zone, nowMs = eatClose)
+        val closedEating = checkNotNull(db.dao().getSessionById(eating.id))
+        assertEquals(SessionKind.EATING.name, closedEating.phaseType)
+        assertEquals(eatClose, closedEating.endEpochMs)
+        assertFalse(closedEating.completedTarget)
     }
 
     @Test
@@ -138,5 +225,23 @@ class TearScanRepositoryRegressionTest {
         assertTrue(accepted)
         assertNotNull(repo.getActiveSession())
         assertEquals(acceptedStart, repo.getActiveSession()!!.startEpochMs)
+    }
+
+    @Test
+    fun adjustActiveStartResultDistinguishesOverlapFromInvalidTime() = runBlocking {
+        store.update { it.copy(protocolId = FastingProtocol.P16_8.id) }
+        val now = (System.currentTimeMillis() / 60_000L) * 60_000L - 60_000L
+        repo.startFast(now - 8 * hourMs, zoneId = zone)
+        repo.endActiveFast(now - 2 * hourMs, zoneId = zone)
+        repo.startFast(now - hourMs, zoneId = zone)
+
+        assertEquals(AdjustStartResult.OVERLAP, repo.adjustActiveStartResult(now - 3 * hourMs, zone))
+        assertEquals(AdjustStartResult.INVALID_TIME, repo.adjustActiveStartResult(now + hourMs, zone))
+        assertEquals(AdjustStartResult.OK, repo.adjustActiveStartResult(now - 105 * 60_000L, zone))
+
+        assertEquals(R.string.edit_start_overlap_error, adjustStartErrorRes(AdjustStartResult.OVERLAP))
+        assertEquals(R.string.edit_start_future_error, adjustStartErrorRes(AdjustStartResult.INVALID_TIME))
+        assertNull(adjustStartErrorRes(AdjustStartResult.OK))
+        assertTrue(context.getString(R.string.edit_start_overlap_error).contains("çakış"))
     }
 }

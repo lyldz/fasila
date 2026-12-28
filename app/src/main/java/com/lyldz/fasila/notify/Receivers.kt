@@ -56,17 +56,19 @@ class AlarmReceiver : BroadcastReceiver() {
                     val kind = TransitionKind.fromName(kindRaw)
                     val nowMs = System.currentTimeMillis()
                     val zone = ZoneId.systemDefault()
+                    // Kilit beklerken değişmiş olabilecek ayarları kilidin içinde taze oku.
+                    var lockedSettings = settingsStore.current()
                     val activeBefore = dao.getActiveSession()
                     // Y-05: Uyarıyı göstermeden önce alarmın hâlâ aynı aktif oturuma ve hedefe ait
                     // olduğunu doğrula. Bayat/hayalet alarmda uyarı gösterilmez, yalnızca yüzeyler tazelenir.
                     val sessionMatches = sessionId <= 0L || activeBefore?.id == sessionId
-                    val expectedTargetMs = activeBefore?.targetEpochMs(settings, zone)
+                    val expectedTargetMs = activeBefore?.targetEpochMs(lockedSettings, zone)
                     val targetMatches = activeBefore != null &&
                         targetMs > 0L &&
                         expectedTargetMs != null &&
                         abs(expectedTargetMs - targetMs) <= 2_000L
                     if (!sessionMatches || !targetMatches) {
-                        if (settings.protocol.isCircadian) {
+                        if (lockedSettings.protocol.isCircadian) {
                             repo.syncCircadianState(nowMs, zone)
                         }
                         return@withSurfaceSyncLock
@@ -74,30 +76,35 @@ class AlarmReceiver : BroadcastReceiver() {
                     val verifiedActive = activeBefore ?: return@withSurfaceSyncLock
 
                     // Doğrulama sync'ten önce yapıldı; şimdi sirkadiyen geçişi işle, sonra göster.
-                    if (settings.protocol.isCircadian) {
+                    if (lockedSettings.protocol.isCircadian) {
                         repo.syncCircadianState(nowMs, zone)
                     }
-                    val currentSettings = settingsStore.current()
+                    lockedSettings = settingsStore.current()
                     val todayEpoch = Instant.ofEpochMilli(nowMs).atZone(zone)
                         .toLocalDate().toEpochDay()
                     val isRestToday = dao.isRestDay(todayEpoch)
-                    val skipSunsetOnRest = currentSettings.protocol.isCircadian &&
+                    val skipSunsetOnRest = lockedSettings.protocol.isCircadian &&
                         isRestToday &&
                         kind == TransitionKind.CIRCADIAN_SUNSET
-                    val skipFastingAlert = currentSettings.protocol.isCircadian &&
+                    val skipFastingAlert = lockedSettings.protocol.isCircadian &&
                         kind == TransitionKind.FAST_DONE &&
-                        nowMs < currentSettings.circadianSkippedUntilMs
+                        nowMs < lockedSettings.circadianSkippedUntilMs
+                    // syncSystemSurfacesNow/maybeShowMissedAlert aynı oturum+hedef için uyarıyı
+                    // zaten gösterdiyse (ters sıralama) ikinci kez gösterme.
+                    val alreadyAlerted = kind != TransitionKind.CIRCADIAN_SUNSET &&
+                        lockedSettings.lastAlertedSessionId == verifiedActive.id &&
+                        lockedSettings.lastAlertedTargetMs == targetMs
 
                     var shown = false
-                    if (!skipSunsetOnRest && !skipFastingAlert) {
+                    if (!skipSunsetOnRest && !skipFastingAlert && !alreadyAlerted) {
                         shown = Notifier.showTransitionAlert(
                             context = appCtx,
-                            settings = currentSettings,
+                            settings = lockedSettings,
                             kind = kind,
                             protocolId = FastingProtocol.fromId(protoRaw).id,
                             startMs = startMs.takeIf { it > 0L } ?: nowMs,
                             targetMs = targetMs.takeIf { it > 0L } ?: nowMs,
-                            cityName = city ?: currentSettings.cityName,
+                            cityName = city ?: lockedSettings.cityName,
                             sessionId = verifiedActive.id
                         )
                     }

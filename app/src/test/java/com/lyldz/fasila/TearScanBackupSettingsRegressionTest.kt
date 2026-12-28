@@ -32,6 +32,8 @@ class TearScanBackupSettingsRegressionTest {
         assertNull(Backup.importJson(payloadWithSchema("1.9")))
         assertNull(Backup.importJson(payloadWithSchema("\"1\"")))
         assertNull(Backup.importJson(payloadWithSchema("1.0")))
+        assertNull(Backup.importJson(payloadWithSchema("true")))
+        assertNull(Backup.importJson(payloadWithSchema("null")))
         assertNull(Backup.importJson(payloadWithSchema("2")))
         assertNotNull(Backup.importJson(payloadWithSchema("1")))
     }

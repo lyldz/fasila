@@ -171,7 +171,6 @@ class MainActivity : ComponentActivity() {
                     pendingLocationCallback = null
                     pendingLocationToken = null
                     val tokenCurrent = permToken != null && LocationRequests.isCurrent(permToken)
-                    if (permToken != null) LocationRequests.finishExplicit(permToken)
                     if (granted && tokenCurrent) {
                         viewModel.refreshLocationFromGps(cb)
                     }

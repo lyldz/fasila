@@ -24,6 +24,7 @@ import com.lyldz.fasila.core.SolarCalculator
 import com.lyldz.fasila.core.StatsCalculator
 import com.lyldz.fasila.core.TimeEngine
 import com.lyldz.fasila.core.TurkeyCities
+import com.lyldz.fasila.data.AdjustStartResult
 import com.lyldz.fasila.data.Backup
 import com.lyldz.fasila.data.EndFastOutcome
 import com.lyldz.fasila.data.FasilaDatabase
@@ -395,12 +396,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun adjustActiveStart(newStartEpochMs: Long) {
         viewModelScope.launch {
-            val ok = repo.adjustActiveStart(newStartEpochMs)
-            if (ok) {
+            val result = repo.adjustActiveStartResult(newStartEpochMs)
+            val errorRes = adjustStartErrorRes(result)
+            if (errorRes == null) {
                 Notifier.cancelTransitionAlert(getApplication<Application>())
                 notifySync()
             } else {
-                _effects.send(FasilaUiEffect.ShowMessage(R.string.edit_start_future_error))
+                _effects.send(FasilaUiEffect.ShowMessage(errorRes))
             }
         }
     }
@@ -519,35 +521,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshLocationFromGps(onResolved: ((ResolvedLocation) -> Unit)? = null) {
         gpsRequest?.cancel()
         val token = LocationRequests.beginExplicit()
-        gpsRequest = viewModelScope.launch {
-            try {
-                val resolved = LocationHelper.fetchCurrentLocation(getApplication())
-                // Bu istekten sonra manuel seçim ya da başka (otomatik/açık) istek başladıysa sonuç eskidir: sessizce at.
-                if (!LocationRequests.isCurrent(token)) return@launch
-                if (resolved != null) {
-                    var applied = false
-                    repo.settingsStore.update {
-                        LocationRequests.commit(token, it) {
-                            applied = true
-                            it.copy(
-                                useGpsLocation = true,
-                                cityName = resolved.displayName,
-                                latitude = resolved.latitude,
-                                longitude = resolved.longitude
-                            )
-                        }
+        val job = viewModelScope.launch {
+            val resolved = LocationHelper.fetchCurrentLocation(getApplication())
+            // Bu istekten sonra manuel seçim ya da başka (otomatik/açık) istek başladıysa sonuç eskidir: sessizce at.
+            if (!LocationRequests.isCurrent(token)) return@launch
+            if (resolved != null) {
+                var applied = false
+                repo.settingsStore.update {
+                    LocationRequests.commit(token, it) {
+                        applied = true
+                        it.copy(
+                            useGpsLocation = true,
+                            cityName = resolved.displayName,
+                            latitude = resolved.latitude,
+                            longitude = resolved.longitude
+                        )
                     }
-                    if (!applied) return@launch
-                    notifySync()
-                    onResolved?.invoke(resolved)
-                    _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_updated, resolved.displayName))
-                } else {
-                    _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_failed))
                 }
-            } finally {
-                LocationRequests.finishExplicit(token)
+                if (!applied) return@launch
+                notifySync()
+                onResolved?.invoke(resolved)
+                _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_updated, resolved.displayName))
+            } else {
+                _effects.send(FasilaUiEffect.ShowMessage(R.string.msg_location_failed))
             }
         }
+        job.invokeOnCompletion { LocationRequests.finishExplicit(token) }
+        gpsRequest = job
     }
 
     fun exportBackup() {
@@ -680,4 +680,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun notifySync() {
         onSystemSyncRequired?.invoke()
     }
+}
+
+internal fun adjustStartErrorRes(result: AdjustStartResult): Int? = when (result) {
+    AdjustStartResult.OK -> null
+    AdjustStartResult.INVALID_TIME -> R.string.edit_start_future_error
+    AdjustStartResult.OVERLAP -> R.string.edit_start_overlap_error
 }

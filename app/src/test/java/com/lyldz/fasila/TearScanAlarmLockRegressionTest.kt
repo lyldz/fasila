@@ -89,6 +89,36 @@ class TearScanAlarmLockRegressionTest {
         shadowOf(nm).activeNotifications.any { it.id == Notifier.ID_TRANSITION_ALERT }
 
     @Test
+    fun syncFirstThenAlarmDoesNotDuplicateTransitionAlertForFixedProtocol() = runBlocking {
+        val now = System.currentTimeMillis()
+        val fast = repo.startFast(now - 17 * hourMs, zoneId = zone)
+        val target = fast.targetEpochMs(store.current(), zone)
+        assertTrue(target in (now - 12 * hourMs)..now)
+
+        FasilaApp.syncSystemSurfacesNow(context)
+        assertTrue("İlk sync kaçırılan uyarıyı göstermeli", transitionVisible())
+        assertEquals(fast.id, store.current().lastAlertedSessionId)
+        assertEquals(target, store.current().lastAlertedTargetMs)
+
+        Notifier.cancelTransitionAlert(context)
+        assertFalse(transitionVisible())
+
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            action = AlertScheduler.ACTION_TRANSITION_ALARM
+            putExtra(AlertScheduler.EXTRA_SESSION_ID, fast.id)
+            putExtra(TransitionAlertActivity.EXTRA_KIND, TransitionKind.FAST_DONE.name)
+            putExtra(TransitionAlertActivity.EXTRA_PROTOCOL, fast.protocolId)
+            putExtra(TransitionAlertActivity.EXTRA_START_MS, fast.startEpochMs)
+            putExtra(TransitionAlertActivity.EXTRA_TARGET_MS, target)
+            putExtra(TransitionAlertActivity.EXTRA_CITY, "Ankara")
+        }
+        AlarmReceiver().handle(context, intent)
+        assertFalse("Aynı oturum/hedef için ikinci geçiş uyarısı gösterilmemeli", transitionVisible())
+        assertEquals(fast.id, store.current().lastAlertedSessionId)
+        assertEquals(target, store.current().lastAlertedTargetMs)
+    }
+
+    @Test
     fun transitionAlarmWaitsForSurfaceSyncMutexBeforeShowingAndMarking() = runBlocking {
         val now = System.currentTimeMillis()
         val fast = repo.startFast(now - 17 * hourMs, zoneId = zone)

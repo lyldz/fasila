@@ -55,6 +55,7 @@
     <string name="edit_start_day_yesterday">Dün</string>
     <string name="edit_start_day_two_days">2 Gün Önce</string>
     <string name="edit_start_future_error">Başlangıç zamanı gelecekte olamaz.</string>
+    <string name="edit_start_overlap_error">Başlangıç zamanı önceki bir oruçla çakışıyor.</string>
 
     <!-- Bitiş Ruh Hali / Not -->
     <string name="finish_title">Oruç Tamamlandı</string>

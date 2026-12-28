@@ -64,9 +64,12 @@ interface FasilaDao {
     @Query("SELECT * FROM fasting_sessions WHERE id = :id")
     suspend fun getSessionById(id: Long): SessionEntity?
 
-    /** Tüm bitmiş oturumların en geç bitiş anı; yeni oturum başlangıcını çakışmasız sınırlamak için. */
-    @Query("SELECT MAX(endEpochMs) FROM fasting_sessions WHERE endEpochMs IS NOT NULL")
-    suspend fun latestEndedAtMs(): Long?
+    /** Verilen pencereyle kesişen bitmiş oturumların en geç bitiş anı. */
+    @Query(
+        "SELECT MAX(endEpochMs) FROM fasting_sessions WHERE endEpochMs IS NOT NULL " +
+            "AND startEpochMs < :windowEndMs AND endEpochMs > :windowStartMs"
+    )
+    suspend fun latestEndedAtMsInWindow(windowStartMs: Long, windowEndMs: Long): Long?
 
     /** Aynı [startEpochMs, endEpochMs] aralığında tamamlanmış oruç kaydı var mı (idempotent sync). */
     @Query(
